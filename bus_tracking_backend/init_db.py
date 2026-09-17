@@ -211,15 +211,6 @@ def reinitialize_database():
     ensure_schema_columns(engine)
     db = SessionLocal()
     try:
-        print("Seeding all user roles...")
-        users = [
-            models.User(id="admin001", email="admin@gmail.com", full_name="Admin User", hashed_password=get_password_hash("admin@123"), role="admin"),
-            models.User(id="stu001", email="student@gmail.com", full_name="Student User", hashed_password=get_password_hash("stu@123"), role="student", bus_room_id=1),
-            models.User(id="staff001", email="staff@gmail.com", full_name="Staff User", hashed_password=get_password_hash("staff@123"), role="staff"),
-            models.User(id="driver001", email="driver001@gmail.com", full_name="Driver One", hashed_password=get_password_hash("driver@123"), role="driver", phone="9940140579"),
-            models.User(id="driver002", email="driver002@gmail.com", full_name="Driver Two", hashed_password=get_password_hash("driver@123"), role="driver", phone="8098587815"),
-        ]
-        db.add_all(users)
         print("Seeding buses with stops...")
         bus_data = [
             (1, "Airport Road", ["Airport Road", "Meenambakkam", "Agni College of Technology"]),
@@ -262,12 +253,26 @@ def reinitialize_database():
             for order, stop_name in enumerate(stop_names, 1):
                 lat, lng = get_stop_coordinates(stop_name)
                 db.add(models.BusStop(bus_id=bus.id, stop_name=stop_name, latitude=lat, longitude=lng, stop_order=order))
+        db.flush()
+        db.commit()
         bus1 = db.query(models.Bus).filter(models.Bus.id == 1).first()
         bus1.driver_id = "driver001"
         bus1.driver_phone = "9940140579"
         bus2 = db.query(models.Bus).filter(models.Bus.id == 2).first()
         bus2.driver_id = "driver002"
         bus2.driver_phone = "8098587815"
+
+        print("Seeding all user roles...")
+        users = [
+            models.User(id="admin001", email="admin@gmail.com", full_name="Admin User", hashed_password=get_password_hash("admin@123"), role="admin"),
+            models.User(id="stu001", email="student@gmail.com", full_name="Student User", hashed_password=get_password_hash("stu@123"), role="student", bus_room_id=1),
+            models.User(id="staff001", email="staff@gmail.com", full_name="Staff User", hashed_password=get_password_hash("staff@123"), role="staff"),
+            models.User(id="driver001", email="driver001@gmail.com", full_name="Driver One", hashed_password=get_password_hash("driver@123"), role="driver", phone="9940140579"),
+            models.User(id="driver002", email="driver002@gmail.com", full_name="Driver Two", hashed_password=get_password_hash("driver@123"), role="driver", phone="8098587815"),
+        ]
+        db.add_all(users)
+        db.flush()
+
         for user in users:
             db.add(models.NotificationSetting(user_id=user.id))
         db.commit()
