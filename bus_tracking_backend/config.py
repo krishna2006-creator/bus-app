@@ -4,7 +4,7 @@ from pathlib import Path
 
 
 class Settings(BaseSettings):
-    DATABASE_URL: str = os.getenv("DATABASE_URL", "sqlite:///./bus_tracking.db")
+    DATABASE_URL: str = os.getenv("DATABASE_URL", "postgresql://postgres:ERUeJvsAlLSbnMSusSkZqxYjHzAuYGBc@postgres.railway.internal:5432/railway")
     USE_SQLITE: bool = "DATABASE_URL" not in os.environ or "sqlite" in os.getenv("DATABASE_URL", "")
     SECRET_KEY: str = os.getenv("SECRET_KEY", "your-secret-key-for-jwt-change-this-in-production")
     ALGORITHM: str = os.getenv("ALGORITHM", "HS256")
@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     MINIO_BUCKET_ANNOUNCEMENTS: str = os.getenv("MINIO_BUCKET_ANNOUNCEMENTS", "announcements")
     CORS_ORIGINS: str = os.getenv(
         "CORS_ORIGINS",
-        "http://localhost:3000,http://127.0.0.1:8000,http://10.0.2.2:8000,http://10.0.2.2:3000,http://192.168.29.123:8000,http://192.168.1.100:8000,https://bus-app-production-2836.up.railway.app"
+        "bus-app-production-30b6.up.railway.app,http://localhost:3000,http://127.0.0.1:8000,http://10.0.2.2:8000,http://10.0.2.2:3000,http://192.168.29.123:8000,http://192.168.1.100:8000,https://bus-app-production-2836.up.railway.app"
     )
     ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development")
 
