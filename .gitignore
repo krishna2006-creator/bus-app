@@ -1,63 +1,37 @@
-# Miscellaneous
-*.class
-*.log
-*.pyc
-*.swp
-.DS_Store
-.atom/
-.build/
-.buildlog/
-.history
-.svn/
-.swiftpm/
-migrate_working_dir/
-
-# IntelliJ related
-*.iml
-*.ipr
-*.iws
-.idea/
-
-# VS Code
-.vscode/
-
-# Flutter/Dart/Pub related
-doc/api/
-ios/Flutter/.last_build_id
+# Flutter and Dart
 .dart_tool/
 .flutter-plugins
 .flutter-plugins-dependencies
 .pub-cache/
 .pub/
-/build/
+build/
+ios/Flutter/.last_build_id
+doc/api/
 
-# Symbolication related
-app.*.symbols
+# Android and Gradle build output
+.gradle/
+android/.gradle/
+android/app/debug/
+android/app/profile/
+android/app/release/
 
-# Obfuscation related
-app.*.map.json
-
-# Android Studio build artifacts
-/android/app/debug
-/android/app/profile
-/android/app/release
-
-*.hologram.dart
-.prompt_attachments
+# IDE and editor files
+.idea/
+.vscode/
+*.iml
+*.ipr
+*.iws
+*.swp
+*.swo
 
 # Python
 __pycache__/
 *.py[cod]
-*$py.class
 *.so
 .Python
 env/
 venv/
 .venv/
-*.sqlite3
-bus_tracking_backend/.env
-bus_tracking_backend/uploads/*
-!bus_tracking_backend/uploads/.gitkeep
 
 # Node
 node_modules/
@@ -65,33 +39,37 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
-# OS
-Thumbs.db
-ehthumbs.db
-Desktop.ini
+# Databases and local runtime data
+*.db
+*.sqlite
+*.sqlite3
+bus_tracking_backend/uploads/*
+!bus_tracking_backend/uploads/.gitkeep
 
-# Secrets
+# Environment and credentials
+.env
+.env.*
+!.env.example
+!.env.railway
 serviceAccountKey.json
 firebase-key.json
 *.pem
 *.key
 
-# IDE
-.idea/
-*.swp
-*.swoandroid/bustracker-afb3c-2a7d460f288e.json  
-android/bustracker-afb3c-firebase-adminsdk-fbsvc-872e8e4692.json  
-"android/bustracker-afb3c-2a7d460f288e.json"  
-"android/google-services (1).json"  
-"android/*.json"
-*.db
-*.sqlite
+# Firebase and Google service-account configuration
+android/**/google-services.json
+android/*firebase*.json
+android/*firebase*adminsdk*.json
+android/*.json
+
+# Temporary reports and local helper scripts
 analyze*.txt
 fix_*.py
-"android/bustracker-afb3c-2a7d460f288e.json"  
-"android/google-services (1).json"  
-"android/bustracker-afb3c-2a7d460f288e.json"  
-"android/google-services (1).json"  
 
-android/**/*.json
-*.db
+# OS and tool files
+.DS_Store
+Thumbs.db
+Desktop.ini
+.firebase/
+.history/
+.prompt_attachments/
