@@ -92,3 +92,6 @@ fix_*.py
 "android/google-services (1).json"  
 "android/bustracker-afb3c-2a7d460f288e.json"  
 "android/google-services (1).json"  
+
+android/**/*.json
+*.db
