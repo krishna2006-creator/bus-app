@@ -254,13 +254,6 @@ def reinitialize_database():
                 lat, lng = get_stop_coordinates(stop_name)
                 db.add(models.BusStop(bus_id=bus.id, stop_name=stop_name, latitude=lat, longitude=lng, stop_order=order))
         db.flush()
-        db.commit()
-        bus1 = db.query(models.Bus).filter(models.Bus.id == 1).first()
-        bus1.driver_id = "driver001"
-        bus1.driver_phone = "9940140579"
-        bus2 = db.query(models.Bus).filter(models.Bus.id == 2).first()
-        bus2.driver_id = "driver002"
-        bus2.driver_phone = "8098587815"
 
         print("Seeding all user roles...")
         users = [
@@ -272,6 +265,13 @@ def reinitialize_database():
         ]
         db.add_all(users)
         db.flush()
+
+        bus1 = db.query(models.Bus).filter(models.Bus.id == 1).first()
+        bus1.driver_id = "driver001"
+        bus1.driver_phone = "9940140579"
+        bus2 = db.query(models.Bus).filter(models.Bus.id == 2).first()
+        bus2.driver_id = "driver002"
+        bus2.driver_phone = "8098587815"
 
         for user in users:
             db.add(models.NotificationSetting(user_id=user.id))
