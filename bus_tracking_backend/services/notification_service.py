@@ -40,10 +40,44 @@ class NotificationService:
 
         # Extract notificationType and targetScreen from data for Flutter compatibility
         data_dict = data or {}
+        category_name = str(category or "").lower()
         notification_type = data_dict.get("notificationType")
+        if not notification_type:
+            if "announcement" in category_name:
+                notification_type = "announcement"
+            elif "document" in category_name:
+                notification_type = "document"
+            elif "feedback" in category_name:
+                notification_type = "feedback"
+            elif "request" in category_name:
+                notification_type = "request"
+            elif "location" in category_name or "bus_" in category_name:
+                notification_type = "location_updated"
         target_screen = data_dict.get("targetScreen")
+        if not target_screen:
+            target_screen = {
+                "announcement": "/student/announcements",
+                "document": "/student/documents",
+                "feedback": "/student/feedback",
+                "request": "/student/my-requests",
+            }.get(notification_type)
         entity_id = data_dict.get("entityId")
+        if entity_id is None:
+            entity_id = (data_dict.get("announcement_id")
+                         or data_dict.get("document_id")
+                         or data_dict.get("request_id")
+                         or data_dict.get("feedback_id"))
 
+        event_id = str(data_dict.get("eventId") or f"{category}:{u_id_str}:{datetime.now().strftime('%Y%m%d%H%M%S%f')}")
+        data_dict = {
+            **data_dict,
+            "eventId": event_id,
+            "notificationType": notification_type,
+            "targetScreen": target_screen,
+            "entityId": str(entity_id) if entity_id is not None else None,
+        }
+        data_dict = {key: value for key, value in data_dict.items()
+                     if value is not None}
         notification = {
             "type": "NOTIFICATION",
             "payload": {
@@ -56,6 +90,7 @@ class NotificationService:
                 "notificationType": notification_type,
                 "targetScreen": target_screen,
                 "entityId": entity_id,
+                "eventId": event_id,
                 "data": data_dict
             }
         }
@@ -75,7 +110,7 @@ class NotificationService:
                     asyncio.create_task(
                         asyncio.to_thread(
                             self._send_fcm_notifications,
-                            token_list, title, message, data or {}, sound
+                            token_list, title, message, data_dict, sound
                         )
                     )
             finally:
@@ -176,23 +211,9 @@ class NotificationService:
                 for record in records_to_notify
             ], return_exceptions=True)
 
-        # Send FCM topic-based notification for this specific bus.
-        # Each bus has a unique FCM topic (bus_{bus_id}) that users subscribe to
-        # when they pin the bus. This ensures notifications are delivered
-        # correctly per bus, even when the user is offline or not WebSocket-connected.
-        topic = f"bus_{bus_id}"
-        try:
-            # Fire-and-forget topic notification
-            asyncio.create_task(
-                asyncio.to_thread(
-                    firebase_service.send_topic_notification,
-                    topic, title, message, data or {}, sound
-                )
-            )
-            logger.info(f"FCM topic notification sent to topic '{topic}' for bus {bus_id} with sound")
-        except Exception as exc:
-            logger.warning(f"FCM topic notification failed for bus {bus_id}: {exc}")
-
+        # send_personal_notification already delivers both WebSocket and token-based
+        # FCM notifications. Do not also publish to the bus topic: topic subscribers
+        # include excluded users and receive a second copy of every event.
         logger.info(f"Pinned bus notification '{category}' sent to {len(records_to_notify)} users for bus {bus_id} with sound")
         return len(records_to_notify)
 

@@ -141,7 +141,14 @@ async def upload_document(
                 message=f"A new document '{name}' has been uploaded.",
                 category="DOCUMENT_SHARED",
                 target_role="all",
-                data={"file_name": name, "url": file_url, "document_id": db_document.id},
+                data={
+                    "file_name": name,
+                    "url": file_url,
+                    "document_id": db_document.id,
+                    "notificationType": "document",
+                    "targetScreen": "/student/documents",
+                    "entityId": str(db_document.id),
+                },
                 exclude_user_id=current_user.id
             )
         finally:

@@ -95,7 +95,9 @@ class NotificationService extends ChangeNotifier {
 
       await FirebaseMessaging.instance
           .setForegroundNotificationPresentationOptions(
-        alert: true,
+        // Foreground messages are rendered by _handleForegroundMessage.
+        // Enabling the OS alert here would display every FCM message twice.
+        alert: false,
         badge: true,
         sound: true,
       );
@@ -132,14 +134,14 @@ class NotificationService extends ChangeNotifier {
     
     debugPrint('Notification tapped: type=$notificationType, screen=$targetScreen, entityId=$entityId');
 
-    // Store navigation info for when app is ready
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('pending_notification_navigation', json.encode({
+    await _queueNavigation({
+      'messageId': message.messageId,
       'notificationType': notificationType,
       'targetScreen': targetScreen,
       'entityId': entityId,
       'payload': data,
-    }));
+      ...data,
+    });
   }
 
   Future<void> _sendTokenToBackend(String token) async {
@@ -157,7 +159,9 @@ class NotificationService extends ChangeNotifier {
     final entityId = data['entityId'];
     
     final notification = AppNotification(
-      id: message.messageId ?? DateTime.now().millisecondsSinceEpoch.toString(),
+      id: data['eventId']?.toString() ??
+          message.messageId ??
+          DateTime.now().millisecondsSinceEpoch.toString(),
       userId: '',
       title: message.notification?.title ?? 'Notification',
       message: message.notification?.body ?? '',
@@ -176,6 +180,71 @@ class NotificationService extends ChangeNotifier {
       FlutterLocalNotificationsPlugin();
 
   bool _localNotificationsInitialized = false;
+  Future<void> Function(Map<String, dynamic>)? _navigationHandler;
+  String? _lastHandledNavigationId;
+
+  void setNavigationHandler(
+      Future<void> Function(Map<String, dynamic>) handler) {
+    _navigationHandler = handler;
+  }
+
+  /// Resolves notification destinations to routes that are safe to open
+  /// without route arguments (in particular, /track-bus-maps needs a Bus).
+  static String resolveTargetPath(
+      Map<String, dynamic> data, UserRole? role) {
+    final type = (data['notificationType'] ?? data['category'] ?? '')
+        .toString()
+        .toLowerCase();
+    final requested = data['targetScreen']?.toString();
+    final rolePrefix = switch (role) {
+      UserRole.admin => '/admin',
+      UserRole.staff => '/staff',
+      UserRole.driver => '/driver',
+      _ => '/student',
+    };
+    final dashboard = '$rolePrefix/dashboard';
+
+    if (type.contains('announcement') ||
+        (requested?.contains('announcements') ?? false)) {
+      return '$rolePrefix/announcements';
+    }
+    if (type.contains('document') ||
+        (requested?.contains('documents') ?? false)) {
+      return '$rolePrefix/documents';
+    }
+    if (type.contains('feedback')) {
+      return role == UserRole.admin ? '/admin/feedback' : dashboard;
+    }
+    if (type.contains('request')) {
+      return role == UserRole.admin
+          ? '/admin/requests'
+          : '$rolePrefix/my-requests';
+    }
+    if (type.contains('stop_prediction') || type.contains('stop-prediction')) {
+      return role == UserRole.student ? '/student/stop-prediction' : dashboard;
+    }
+    if (type.contains('location') ||
+        type.contains('bus_arriv') ||
+        type.contains('bus_approach') ||
+        type.contains('bus_depart')) {
+      return switch (role) {
+        UserRole.admin => '/admin/live-tracking',
+        UserRole.staff => '/staff/live-tracking',
+        UserRole.student => '/student/live-tracking',
+        _ => dashboard,
+      };
+    }
+
+    const safeRoutes = {
+      '/notifications',
+      '/student/live-tracking',
+      '/staff/live-tracking',
+      '/admin/live-tracking',
+      '/student/stop-prediction',
+    };
+    if (requested != null && safeRoutes.contains(requested)) return requested;
+    return dashboard;
+  }
 
   Future<void> _initLocalNotifications() async {
     if (kIsWeb) return;
@@ -201,7 +270,7 @@ class NotificationService extends ChangeNotifier {
         if (payload != null) {
           try {
             final data = json.decode(payload);
-            _navigateToScreen(data);
+            _queueNavigation(data);
           } catch (e) {
             debugPrint('Error parsing notification payload: $e');
           }
@@ -212,35 +281,34 @@ class NotificationService extends ChangeNotifier {
     _localNotificationsInitialized = true;
   }
 
-  void _navigateToScreen(Map<String, dynamic> data) async {
-    final targetScreen = data['targetScreen'] as String?;
-    if (targetScreen == null) return;
-
-    // Wait for navigator to be ready
-    await Future.delayed(const Duration(milliseconds: 100));
-    
-    // Store navigation request
+  Future<void> _queueNavigation(Map<String, dynamic> data) async {
+    final navigationId =
+        (data['messageId'] ?? data['eventId'] ?? data['id'])?.toString();
+    if (navigationId != null && navigationId == _lastHandledNavigationId) {
+      return;
+    }
+    _lastHandledNavigationId = navigationId;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('pending_navigation', targetScreen);
+    await prefs.setString('pending_notification_navigation', json.encode(data));
+    if (_navigationHandler != null) {
+      await _navigationHandler!(data);
+      await prefs.remove('pending_notification_navigation');
+    }
   }
 
   Future<void> processPendingNavigation() async {
     final prefs = await SharedPreferences.getInstance();
-    final targetScreen = prefs.getString('pending_navigation');
     final navData = prefs.getString('pending_notification_navigation');
-    
-    if (targetScreen != null) {
-      await prefs.remove('pending_navigation');
-      // Navigate using GoRouter
-      // This will be handled by the app's navigator
-    }
-    
     if (navData != null) {
-      await prefs.remove('pending_notification_navigation');
-      final data = json.decode(navData);
-      final screen = data['targetScreen'] as String?;
-      if (screen != null) {
-        // Navigate to the screen
+      try {
+        final data = Map<String, dynamic>.from(json.decode(navData) as Map);
+        if (_navigationHandler != null) {
+          await _navigationHandler!(data);
+          await prefs.remove('pending_notification_navigation');
+        }
+      } catch (e) {
+        debugPrint('Invalid pending notification navigation: $e');
+        await prefs.remove('pending_notification_navigation');
       }
     }
   }
@@ -291,7 +359,11 @@ class NotificationService extends ChangeNotifier {
               notificationType: payload['notificationType'],
               targetScreen: payload['targetScreen'],
               entityId: payload['entityId'],
-              payload: payload['data'] != null ? Map<String, dynamic>.from(payload['data']) : null,
+              payload: {
+                ...Map<String, dynamic>.from(payload['data'] ?? const {}),
+                if (payload['eventId'] != null)
+                  'eventId': payload['eventId'].toString(),
+              },
               createdAt: DateTime.now(),
               soundEnabled: true,
             );
@@ -332,6 +404,12 @@ class NotificationService extends ChangeNotifier {
 
   Future<void> addNotification(AppNotification n) async {
     final now = DateTime.now();
+    final eventId = n.payload?['eventId']?.toString();
+    if (eventId != null &&
+        _notifications.any((item) => item.payload?['eventId']?.toString() == eventId)) {
+      debugPrint('Duplicate event notification suppressed');
+      return;
+    }
     final existing = _notifications.firstWhere(
       (x) =>
           x.userId == n.userId &&

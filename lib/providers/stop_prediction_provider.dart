@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:web_socket_channel/web_socket_channel.dart';
@@ -278,11 +279,18 @@ class StopPredictionProvider with ChangeNotifier {
                 return;
               }
 
+              // The stop-prediction socket only publishes the official driver
+              // coordinate. Do not let student-shared coordinates move this map.
+              final source = (loc['source_type'] ?? loc['user_type'] ?? 'driver')
+                  .toString()
+                  .toLowerCase();
+              if (source != 'driver' && source != 'official') return;
+
               _liveBusLocation = BusLocation(
                 busNumber: (loc['bus_id'] ?? loc['id'] ?? '').toString(),
                 latitude: (loc['latitude'] as num).toDouble(),
                 longitude: (loc['longitude'] as num).toDouble(),
-                speed: (loc['speed'] ?? 0.0).toDouble(),
+                speed: (loc['speed'] as num?)?.toDouble() ?? 0.0,
                 timestamp: DateTime.now(),
                 userType: UserRole.driver,
                 isSharedByStudent: false,
@@ -292,15 +300,17 @@ class StopPredictionProvider with ChangeNotifier {
               _busSpeedKmh = _liveBusLocation!.speed;
               _isBusLive = true;
 
-              // Calculate distance from bus to selected stop
-              if (_selectedStop != null) {
+              // The backend is authoritative for phase/road distance. Only use
+              // this Haversine value while waiting for its next prediction.
+              if (_selectedStop != null &&
+                  (_prediction == null || !_prediction!.isToCollege)) {
                 _busDistanceKm = _calculateDistance(
                   _liveBusLocation!.latitude,
                   _liveBusLocation!.longitude,
                   _selectedStop!.location.latitude,
                   _selectedStop!.location.longitude,
                 );
-                _busEtaMinutes = _busSpeedKmh > 5
+                _busEtaMinutes = _busSpeedKmh > 0
                     ? ((_busDistanceKm / _busSpeedKmh) * 60).round()
                     : 0;
                 _busStatus = _busDistanceKm < 0.25
@@ -333,26 +343,16 @@ class StopPredictionProvider with ChangeNotifier {
     const R = 6371.0; // Earth radius in km
     final dLat = _degToRad(lat2 - lat1);
     final dLng = _degToRad(lng2 - lng1);
-    final a = _sin2(dLat / 2) +
-        _cos(lat1) * _cos(lat2) * _sin2(dLng / 2);
-    final c = 2 * _atan2(_sqrt(a), _sqrt(1 - a));
+    final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
+        math.cos(_degToRad(lat1)) *
+            math.cos(_degToRad(lat2)) *
+            math.sin(dLng / 2) *
+            math.sin(dLng / 2);
+    final c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
     return R * c;
   }
 
   double _degToRad(double deg) => deg * 3.141592653589793 / 180.0;
-  double _sin2(double x) => _sin(x) * _sin(x);
-  double _sin(double x) => x - (x * x * x) / 6 + (x * x * x * x * x) / 120;
-  double _cos(double x) => 1 - (x * x) / 2 + (x * x * x * x) / 24;
-  double _sqrt(double x) => x < 0 ? 0 : x * 0.5 + x / (x * 0.5 + 1);
-  double _atan2(double y, double x) {
-    if (x > 0) return _atan(y / x);
-    if (x < 0 && y >= 0) return _atan(y / x) + 3.141592653589793;
-    if (x < 0 && y < 0) return _atan(y / x) - 3.141592653589793;
-    if (x == 0 && y > 0) return 3.141592653589793 / 2;
-    if (x == 0 && y < 0) return -3.141592653589793 / 2;
-    return 0;
-  }
-  double _atan(double x) => x - (x * x * x) / 3 + (x * x * x * x * x) / 5;
 
   Future<void> searchStops(String query) async {
     final trimmedQuery = query.trim();
@@ -501,8 +501,14 @@ class StopPredictionProvider with ChangeNotifier {
 
     try {
       final headers = await ApiService.getHeaders();
+      final uri = stopId >= 0
+          ? Uri.parse('${ApiService.baseUrl}/stops/$stopId/predictions')
+          : Uri.parse(
+              '${ApiService.baseUrl}/stops/predictions'
+              '?latitude=${_selectedStop?.location.latitude}'
+              '&longitude=${_selectedStop?.location.longitude}');
       final response = await http.get(
-        Uri.parse('${ApiService.baseUrl}/predictions?stop_id=$stopId'),
+        uri,
         headers: headers,
       );
 
@@ -516,11 +522,14 @@ class StopPredictionProvider with ChangeNotifier {
         // Get user's pinned buses from persisted storage
         final pinnedBuses = await _getPinnedBuses();
 
-        if (pinnedBuses.isNotEmpty) {
-          allPredictions = allPredictions
-              .where((p) => pinnedBuses.contains(p.busNumber))
-              .toList();
-        }
+        // A stop prediction is only useful for buses the student pinned.
+        // Never fall back to displaying every bus when the pin list is empty.
+        final normalizedPinned =
+            pinnedBuses.map((number) => number.trim().toLowerCase()).toSet();
+        allPredictions = allPredictions
+            .where((p) =>
+                normalizedPinned.contains(p.busNumber.trim().toLowerCase()))
+            .toList();
 
         _predictions = allPredictions;
         _predictions.sort((a, b) => a.etaMinutes.compareTo(b.etaMinutes));

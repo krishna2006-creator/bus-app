@@ -3,6 +3,7 @@ import 'dart:math';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:agni_college_bus_tracker/models/bus_location.dart';
 import 'package:agni_college_bus_tracker/models/app_notification.dart';
 import 'package:agni_college_bus_tracker/services/location_service.dart';
@@ -17,10 +18,11 @@ class PinnedBusMonitorService extends ChangeNotifier {
 
   Timer? _monitorTimer;
   final Set<String> _notifiedBuses = {};
+  final Set<String> _startedNotifiedBuses = {};
   final Map<String, PinnedBusTrackingData> _trackingData = {};
   final Map<String, DateTime> _lastNotificationTime = {};
 
-  static const double alertDistanceKm = 1.0;
+  static const double alertDistanceKm = 2.0;
   static const double departureDistanceKm = 2.0;
   static const Duration notificationThrottleDuration = Duration(minutes: 5);
 
@@ -85,6 +87,14 @@ class PinnedBusMonitorService extends ChangeNotifier {
   Future<void> _updateBoardingStopLocation() async {
     try {
       final user = _authService.currentUser;
+      final prefs = await SharedPreferences.getInstance();
+      final savedLat = prefs.getDouble('boarding_lat');
+      final savedLng = prefs.getDouble('boarding_lng');
+      if (savedLat != null && savedLng != null) {
+        _boardingStopLat = savedLat;
+        _boardingStopLng = savedLng;
+        return;
+      }
       if (user == null || user.boardingStopId == null) return;
       final headers = await ApiService.getHeaders();
       final response = await http.get(
@@ -149,9 +159,10 @@ class PinnedBusMonitorService extends ChangeNotifier {
         debugPrint('🚌 PinnedBusMonitor: Bus $pinnedBusNumber - wasUnknown: $wasUnknown, location found');
 
         // Send notification when bus starts sharing location
-        if (wasUnknown) {
+        if (wasUnknown && !_startedNotifiedBuses.contains(pinnedBusNumber)) {
           debugPrint('🚌 PinnedBusMonitor: Sending "started" notification for $pinnedBusNumber');
           await _sendBusStartedNotification(pinnedBusNumber);
+          _startedNotifiedBuses.add(pinnedBusNumber);
         }
 
         final distance = _calculateDistance(

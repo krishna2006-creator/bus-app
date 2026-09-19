@@ -19,9 +19,9 @@ from typing import Any, Optional
 logger = logging.getLogger(__name__)
 
 # Agni College of Technology, Old Mahabalipuram Road, Thalambur, Chennai - 600130
-# Coordinates: 12.836371, 80.222332
-COLLEGE_LATITUDE = 12.836371
-COLLEGE_LONGITUDE = 80.222332
+# Agni College of Technology coordinates used by every client.
+COLLEGE_LATITUDE = 12.848476
+COLLEGE_LONGITUDE = 80.194434
 
 
 class LocationAnalyzer:
@@ -31,8 +31,11 @@ class LocationAnalyzer:
         self.notified_users = set()  # Tracks dispatched notifications to prevent duplicates
         # Track whether we've sent "tracking started" notification per bus_id
         self._tracking_started_notified = set()
-        # Track whether we've sent "student sharing started" notification per user_id
+        # Track whether we've sent "student sharing started" notification per sharing session
         self._student_sharing_notified = set()
+        # Track the sharing session, not just the user (a user can share another bus
+        # after stopping the first one).
+        self._college_arrival_notified = set()
         # Key format for geofence: (bus_id, user_id) -> triggered
         self._geofence_triggered = set()
 
@@ -42,11 +45,11 @@ class LocationAnalyzer:
 
     def _clear_trip_state(self, bus_id: int):
         """Clear all per-trip notification state when a trip completes (bus stops sharing)."""
-        self._geofence_triggered.discard(bus_id)
         # Clear all geofence keys for this bus
         keys_to_clear = [k for k in self._geofence_triggered if k[0] == bus_id]
         for k in keys_to_clear:
             self._geofence_triggered.discard(k)
+        self._geofence_triggered.discard(bus_id)
         self._tracking_started_notified.discard(bus_id)
 
     async def process_location_update(self, db: Session, user: Any, data: dict):
@@ -86,22 +89,27 @@ class LocationAnalyzer:
         if not ws_response.get("success"):
             return {"status": "ignored", "reason": ws_response.get("error")}
 
-        location_dict = ws_location_data.to_dict()
-        location_dict["bus_id"] = bus_id
-        location_dict["lat"] = lat
-        location_dict["lng"] = lng
-        self.active_locations[str(bus_id)] = location_dict
+        if role == "driver":
+            location_dict = ws_location_data.to_dict()
+            location_dict["bus_id"] = bus_id
+            location_dict["lat"] = lat
+            location_dict["lng"] = lng
+            self.active_locations[str(bus_id)] = location_dict
 
         # Update prediction service with latest bus coordinates for distance calculations
         # Works for BOTH driver and student shared locations
         from .prediction_service import prediction_service
-        await prediction_service.update_bus_coord(bus_id, lat, lng)
-        # Also store speed so the stop prediction WS can send it
-        if bus_id in prediction_service.bus_coords:
-            prediction_service.bus_coords[bus_id]["speed"] = speed
+        # Only an assigned driver's GPS is authoritative for bus prediction.
+        # Student sharing is broadcast to subscribers but must never move the
+        # bus marker, ETA, or 2 km geofence.
+        if role == "driver":
+            await prediction_service.update_bus_coord(bus_id, lat, lng)
+            if bus_id in prediction_service.bus_coords:
+                prediction_service.bus_coords[bus_id]["speed"] = speed
 
         # Check if bus reached college - auto-stop sharing
-        await self._check_college_arrival(db, bus_id, lat, lng, role)
+        if role == "driver":
+            await self._check_college_arrival(db, bus_id, lat, lng, role)
 
         # --- PINNED BUS NOTIFICATIONS (2km geofence, ONE notification) ---
 
@@ -110,7 +118,7 @@ class LocationAnalyzer:
         bus_number = bus.bus_number if bus else str(bus_id)
 
         # Bus location active state: if bus is ON, show active status correctly in dashboard
-        if bus:
+        if bus and role == "driver":
             bus.location_sharing_active = True
             db.commit()
 
@@ -124,12 +132,14 @@ class LocationAnalyzer:
 
         # 2. NOTIFY: Student shared location (same behavior as driver)
         # Only notify ONCE when student FIRST starts sharing, not on every update
-        if is_student_sharing and u_id not in self._student_sharing_notified:
-            self._student_sharing_notified.add(u_id)
+        sharing_key = (bus_id, str(u_id))
+        if is_student_sharing and sharing_key not in self._student_sharing_notified:
+            self._student_sharing_notified.add(sharing_key)
             await notification_service.notify_student_shared_location(db, bus_id, bus_number, student_id=u_id)
 
         # 3. PINNED BUS GEOFENCE: Notify pinned users when bus is within 2km of their boarding point
-        await self._check_pinned_bus_geofence(db, bus_id, bus_number, lat, lng, speed)
+        if role == "driver":
+            await self._check_pinned_bus_geofence(db, bus_id, bus_number, lat, lng, speed)
 
         # 4. Trigger predictions for subscribers
         await self._update_subscribers(db, bus_id, lat, lng, speed)
@@ -190,8 +200,14 @@ class LocationAnalyzer:
 
         distance_to_college = calculate_distance_km(lat, lng, COLLEGE_LATITUDE, COLLEGE_LONGITUDE)
 
-        # If bus is within 50 meters of college, auto-stop sharing
-        if distance_to_college <= 0.05:
+        # A new trip can start once the bus has moved away from college.
+        if distance_to_college > 0.05:
+            self._college_arrival_notified.discard(bus_id)
+            return
+
+        # If bus is within 50 meters of college, auto-stop sharing once.
+        if bus_id not in self._college_arrival_notified:
+            self._college_arrival_notified.add(bus_id)
             # Send STOP_SHARING to clear the location
             stop_signal = {
                 "type": "STOP_SHARING",
@@ -224,8 +240,6 @@ class LocationAnalyzer:
 
             # Clean up tracking state
             self._clear_trip_state(bus_id)
-            self._student_sharing_notified.discard(bus_id)
-
             logger.info(f"Auto-stopped sharing for bus {bus_id} - reached college")
 
     async def _handle_stop_sharing(self, db: Session, u_id: str, bus_id: Optional[int], role: str):
@@ -246,7 +260,7 @@ class LocationAnalyzer:
 
         # Clean up student sharing state when sharing stops
         if role == "student" and u_id:
-            self._student_sharing_notified.discard(u_id)
+            self._student_sharing_notified.discard((bus_id, str(u_id)))
 
         return await self.remove_location(u_id, bus_id, role)
 
@@ -275,8 +289,10 @@ class LocationAnalyzer:
     async def remove_location(self, u_id: Any, bus_id: Optional[int] = None, role: str = "student"):
         """Explicitly removes a location from cache and signals all clients."""
         u_id_str = str(u_id)
+        if role == "student":
+            self._student_sharing_notified.discard((bus_id, u_id_str))
 
-        if bus_id and str(bus_id) in self.active_locations:
+        if role == "driver" and bus_id and str(bus_id) in self.active_locations:
             del self.active_locations[str(bus_id)]
         elif u_id_str in self.active_locations:
             del self.active_locations[u_id_str]
@@ -296,17 +312,18 @@ class LocationAnalyzer:
         if bus_id:
             manager.disconnect(u_id, bus_id=bus_id)
             await manager.broadcast_to_bus(bus_id, clear_signal)
-            # Also clear the BusRoom's cached last_known_location so the
-            # tracking page shows the bus as offline immediately
-            bus_room = manager.buses.get(bus_id)
-            if bus_room:
-                bus_room.clear_last_location()
+            if role == "driver":
+                # Student sharing must not clear the driver's official bus
+                # location for everyone else tracking the bus.
+                bus_room = manager.buses.get(bus_id)
+                if bus_room:
+                    bus_room.clear_last_location()
         else:
             manager.disconnect(u_id)
             await manager.broadcast(clear_signal)
 
         # Clear geofence state for this bus so next trip sends fresh notifications
-        if bus_id:
+        if bus_id and role == "driver":
             self._clear_trip_state(bus_id)
         return {"status": "broadcasted"}
 

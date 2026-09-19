@@ -119,7 +119,8 @@ class _NotificationsPageState extends State<NotificationsPage> {
                        mainAxisSize: MainAxisSize.min,
                        children: [
                          // Navigate button (only if target screen exists)
-                         if (n.targetScreen != null)
+                         if (n.targetScreen != null ||
+                             n.notificationType != null)
                            IconButton(
                              icon: const Icon(Icons.arrow_forward_ios,
                                  color: AppColors.info),
@@ -152,43 +153,9 @@ class _NotificationsPageState extends State<NotificationsPage> {
     final notificationService = context.read<NotificationService>();
     notificationService.markRead(n.id);
 
-    // Navigate to target screen if available
-    final targetScreen = n.targetScreen;
-    if (targetScreen != null) {
-      // Handle entity-specific navigation
-      if (n.entityId != null) {
-        // For entity-specific screens, pass the entity ID as extra
-        switch (n.notificationType) {
-          case 'announcement':
-            context.go('/student/announcements');
-            break;
-          case 'document':
-            context.go('/student/documents');
-            break;
-          case 'feedback':
-            context.go('/student/feedback');
-            break;
-          case 'request':
-            context.go('/student/my-requests');
-            break;
-          case 'location_started':
-          case 'bus_arriving':
-          case 'bus_arrived':
-          case 'bus_departed':
-            context.go('/track-bus-maps');
-            break;
-          default:
-            if (targetScreen.startsWith('/')) {
-              context.go(targetScreen);
-            }
-        }
-      } else {
-        // Navigate to the target screen
-        if (targetScreen.startsWith('/')) {
-          context.go(targetScreen);
-        }
-      }
-    }
+    final path = NotificationService.resolveTargetPath(
+        n.toJson(), context.read<AuthService>().currentUser?.role);
+    context.go(path);
   }
 
   String _formatDate(DateTime dateTime) {

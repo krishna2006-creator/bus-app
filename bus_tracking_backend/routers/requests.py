@@ -73,15 +73,6 @@ async def create_request(
         data={"request_id": db_request.id, "request_type": data.get('request_type', '')}
     )
     
-    # Notify the student themselves about their request confirmation
-    await notification_service.send_personal_notification(
-        current_user.id,
-        "Request Submitted",
-        f"Your {data.get('request_type', 'general')} request has been submitted successfully.",
-        "request_status",
-        data={"request_id": db_request.id, "request_type": data.get('request_type', '')}
-    )
-    
     return {
         "status": "success",
         "id": db_request.id,
@@ -136,7 +127,13 @@ async def update_request_status(
         "Request Status Updated",
         f"Your request has been {new_status}.",
         "request_status",
-        data={"request_id": db_request.id, "status": new_status}
+        data={
+            "request_id": db_request.id,
+            "status": new_status,
+            "notificationType": "request",
+            "targetScreen": "/student/my-requests",
+            "entityId": str(db_request.id),
+        }
     )
     
     return {"status": "success", "message": f"Request {new_status}"}

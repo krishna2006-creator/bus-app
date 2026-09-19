@@ -58,7 +58,10 @@ async def create_announcement(
         target_role=db_announcement.target_role,
         data={
             "id": db_announcement.id,
-            "priority": "high"
+            "priority": "high",
+            "notificationType": "announcement",
+            "targetScreen": "/student/announcements",
+            "entityId": str(db_announcement.id),
         },
         exclude_user_id=current_user.id
     )

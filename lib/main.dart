@@ -225,6 +225,17 @@ class MyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    notificationService.setNavigationHandler((data) async {
+      final navigatorContext = navigatorKey.currentContext;
+      if (navigatorContext == null) return;
+      final path = NotificationService.resolveTargetPath(
+          data, authService.currentUser?.role);
+      GoRouter.of(navigatorContext).go(path);
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      notificationService.processPendingNavigation();
+    });
+
     return MultiProvider(
       providers: [
         ChangeNotifierProvider.value(value: authService),

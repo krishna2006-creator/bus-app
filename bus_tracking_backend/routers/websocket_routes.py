@@ -224,6 +224,7 @@ async def websocket_stop_prediction_live(
     user = None
     user_id = None
     last_phase = 0
+    college_notification_sent = False
     update_task = None
 
     try:
@@ -266,7 +267,7 @@ async def websocket_stop_prediction_live(
         })
 
         async def send_prediction_updates():
-            nonlocal last_phase
+            nonlocal last_phase, college_notification_sent
             while True:
                 try:
                     db = SessionLocal()
@@ -301,10 +302,15 @@ async def websocket_stop_prediction_live(
                             "type": "PREDICTION_UPDATE",
                             "payload": {
                                 "bus_id": pred["bus_id"],
+                                "bus_number": pred.get("bus_number", str(pred["bus_id"])),
+                                "route_name": pred.get("route_name", "Unknown Route"),
                                 "distance_km": round(pred["distance_km"], 2),
                                 "eta_minutes": pred["duration_mins"],
                                 "status": pred["status"],
                                 "target": pred["target"],
+                                "phase": pred.get("phase", "boarding"),
+                                "traffic_level": "normal",
+                                "arrival_time": datetime.now().isoformat(),
                                 "is_to_college": pred["target"] == "Agni College of Technology",
                             },
                             "timestamp": datetime.now().isoformat(),
@@ -321,11 +327,17 @@ async def websocket_stop_prediction_live(
                                     "latitude": bus_loc["lat"],
                                     "longitude": bus_loc["lon"],
                                     "speed": bus_loc.get("speed", 0.0),
+                                    "source_type": "driver",
                                 },
                                 "timestamp": datetime.now().isoformat(),
                             })
 
-                        if current_phase == 1 and pred.get("distance_km", 0) < 2.0:
+                        if (
+                            current_phase == 1
+                            and pred.get("distance_km", 0) < 2.0
+                            and not college_notification_sent
+                        ):
+                            college_notification_sent = True
                             await websocket.send_json({
                                 "type": "NOTIFICATION",
                                 "title": "Approaching College!",
@@ -364,10 +376,15 @@ async def websocket_stop_prediction_live(
                         "type": "PREDICTION_UPDATE",
                         "payload": {
                             "bus_id": pred["bus_id"],
+                            "bus_number": pred.get("bus_number", str(pred["bus_id"])),
+                            "route_name": pred.get("route_name", "Unknown Route"),
                             "distance_km": round(pred["distance_km"], 2),
                             "eta_minutes": pred["duration_mins"],
                             "status": pred["status"],
                             "target": pred["target"],
+                            "phase": pred.get("phase", "boarding"),
+                            "traffic_level": "normal",
+                            "arrival_time": datetime.now().isoformat(),
                             "is_to_college": pred["target"] == "Agni College of Technology",
                         },
                         "timestamp": datetime.now().isoformat(),

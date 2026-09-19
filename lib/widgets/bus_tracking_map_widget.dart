@@ -38,14 +38,18 @@ class _BusTrackingMapWidgetState extends State<BusTrackingMapWidget> {
   void initState() {
     super.initState();
     mapController = MapController();
-    _updateMapElements();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _updateMapElements();
+    });
   }
 
   @override
   void didUpdateWidget(BusTrackingMapWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.currentLocation != widget.currentLocation ||
-        oldWidget.bus != widget.bus) {
+        oldWidget.bus != widget.bus ||
+        oldWidget.boardingPointLocation != widget.boardingPointLocation ||
+        oldWidget.routeHistory != widget.routeHistory) {
       _updateMapElements();
     }
   }
@@ -63,9 +67,18 @@ class _BusTrackingMapWidgetState extends State<BusTrackingMapWidget> {
 
     // Add route polyline with history
     if (widget.routeHistory.isNotEmpty) {
+      final history = [...widget.routeHistory]
+        ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
       _routePolyline.addAll(
-        widget.routeHistory.map((loc) => LatLng(loc.latitude, loc.longitude)),
+        history.map((loc) => LatLng(loc.latitude, loc.longitude)),
       );
+      // The live coordinate is the newest point, even when routeHistory is
+      // supplied by a cache that has not received this update yet.
+      if (_routePolyline.isEmpty ||
+          _routePolyline.last.latitude != currentLatLng.latitude ||
+          _routePolyline.last.longitude != currentLatLng.longitude) {
+        _routePolyline.add(currentLatLng);
+      }
     }
 
     // Add animated bus marker
@@ -235,22 +248,28 @@ class _BusTrackingMapWidgetState extends State<BusTrackingMapWidget> {
                       ),
                     PolylineLayer(
                       polylines: [
-                        Polyline(
-                          points: [
-                            LatLng(location.latitude, location.longitude),
-                            const LatLng(AppConfig.collegeLatitude,
-                                AppConfig.collegeLongitude),
-                          ],
-                          color: Colors.red.shade400,
-                          strokeWidth: 3,
-                        ),
                         if (widget.boardingPointLocation != null)
+                          // Keep the trip order explicit: bus -> boarding ->
+                          // college. Drawing two independent shortcuts made
+                          // distance/ETA appear to use the wrong leg.
                           Polyline(
                             points: [
                               LatLng(location.latitude, location.longitude),
                               widget.boardingPointLocation!,
+                              const LatLng(AppConfig.collegeLatitude,
+                                  AppConfig.collegeLongitude),
                             ],
-                            color: Colors.green.shade400,
+                            color: Colors.blue.shade400,
+                            strokeWidth: 3,
+                          )
+                        else
+                          Polyline(
+                            points: [
+                              LatLng(location.latitude, location.longitude),
+                              const LatLng(AppConfig.collegeLatitude,
+                                  AppConfig.collegeLongitude),
+                            ],
+                            color: Colors.red.shade400,
                             strokeWidth: 3,
                           ),
                       ],

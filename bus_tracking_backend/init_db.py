@@ -9,8 +9,8 @@ from bus_tracking_backend.utils.auth_utils import get_password_hash
 from bus_tracking_backend.utils.migrations import ensure_schema_columns
 from sqlalchemy import inspect, text
 
-COLLEGE_LATITUDE = 12.836371
-COLLEGE_LONGITUDE = 80.222332
+COLLEGE_LATITUDE = 12.848476
+COLLEGE_LONGITUDE = 80.194434
 
 def get_stop_coordinates(stop_name):
     coordinates = {

@@ -25,6 +25,7 @@ class PredictionResponse {
   final String trafficLevel;
   final bool isToCollege;
   final DateTime arrivalTime;
+  final String phase;
 
   /// Human-readable status derived from distance/ETA
   String get status {
@@ -43,18 +44,28 @@ class PredictionResponse {
     required this.trafficLevel,
     required this.isToCollege,
     required this.arrivalTime,
+    this.phase = 'boarding',
   });
 
   factory PredictionResponse.fromJson(Map<String, dynamic> json) {
+    final rawArrival = json['arrival_time'] ?? json['timestamp'];
+    final target = (json['target'] ?? '').toString().toLowerCase();
     return PredictionResponse(
-      busId: json['bus_id'],
-      busNumber: json['bus_number'],
+      busId: (json['bus_id'] as num).toInt(),
+      busNumber: (json['bus_number'] ?? json['bus_id']).toString(),
       routeName: json['route_name'] ?? 'Unknown Route',
-      etaMinutes: json['eta_minutes'],
-      distanceKm: (json['distance_km'] as num).toDouble(),
-      trafficLevel: json['traffic_level'],
-      isToCollege: json['is_to_college'],
-      arrivalTime: DateTime.parse(json['arrival_time']),
+      etaMinutes: ((json['eta_minutes'] ?? json['duration_mins'] ?? 0) as num).round(),
+      distanceKm: ((json['distance_km'] ?? 0) as num).toDouble(),
+      trafficLevel: (json['traffic_level'] ?? 'normal').toString(),
+      isToCollege: json['is_to_college'] == true || target.contains('college'),
+      arrivalTime: rawArrival != null
+          ? DateTime.parse(rawArrival.toString())
+          : DateTime.now(),
+      phase: (json['phase'] ??
+              (json['is_to_college'] == true || target.contains('college')
+                  ? 'college'
+                  : 'boarding'))
+          .toString(),
     );
   }
 }

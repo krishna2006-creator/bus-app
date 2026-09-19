@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 from typing import List
 from ..database import crud
@@ -16,6 +16,17 @@ def list_all_stops(db: Session = Depends(get_db)):
 @router.get("/search", response_model=List[stop_schemas.Stop])
 def search_stops(query: str, db: Session = Depends(get_db)):
     return crud.search_stops(db, query)
+
+@router.get("/predictions", response_model=List[bus_schemas.PredictionResponse])
+async def get_coordinate_predictions(
+    latitude: float = Query(...),
+    longitude: float = Query(...),
+    db: Session = Depends(get_db),
+):
+    """Predict arrivals for a map-selected boarding coordinate."""
+    return await prediction_service.get_predictions_for_coordinates(
+        db, latitude, longitude
+    )
 
 @router.get("/{stop_id}", response_model=stop_schemas.Stop)
 def get_stop(stop_id: int, db: Session = Depends(get_db)):

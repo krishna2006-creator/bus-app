@@ -123,7 +123,13 @@ async def reply_to_feedback(
         "Feedback Reply Received",
         f"Admin has replied to your feedback: {feedback.subject}",
         "feedback_reply",
-        data={"feedback_id": feedback.id, "reply": feedback.reply}
+        data={
+            "feedback_id": feedback.id,
+            "reply": feedback.reply,
+            "notificationType": "feedback",
+            "targetScreen": "/student/feedback",
+            "entityId": str(feedback.id),
+        }
     )
     
     return {"status": "success", "message": "Reply sent successfully"}
