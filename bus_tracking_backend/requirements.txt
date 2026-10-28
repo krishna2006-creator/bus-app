@@ -9,7 +9,7 @@ passlib[bcrypt]
 geopy
 requests
 httpx
-psycopg2-binary
+psycopg[binary]
 redis
 boto3
 python-multipart
