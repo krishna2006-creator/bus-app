@@ -27,7 +27,7 @@ class AppConfig {
     }
 
     // Production backend URL (Railway)
-    const productionUrl = 'bus-app-production-30b6.up.railway.app';
+    const productionUrl = 'bus-app-production-e6cfa2fe.up.railway.app';
 
     // Local development URL
     // - Web browser (run on same PC): use localhost
