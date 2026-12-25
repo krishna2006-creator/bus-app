@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -58,6 +60,7 @@ class _PinnedBusTrackingScreenState extends State<PinnedBusTrackingScreen> {
 
     // Connect to each pinned bus WebSocket room
     for (final bus in widget.pinnedBuses) {
+      unawaited(_loadLatestLocation(bus));
       try {
         final wsUrl =
             '${AppConfig.wsUrl}/api/ws/location/${bus.id}?token=${await ApiService.getToken() ?? ''}';
@@ -112,6 +115,34 @@ class _PinnedBusTrackingScreenState extends State<PinnedBusTrackingScreen> {
     }
 
     setState(() => _isConnected = true);
+  }
+
+  Future<void> _loadLatestLocation(Bus bus) async {
+    final data = await ApiService.getBusLocation(bus.id);
+    if (!mounted || data == null) return;
+
+    final latitude = (data['latitude'] as num?)?.toDouble();
+    final longitude = (data['longitude'] as num?)?.toDouble();
+    if (latitude == null || longitude == null) return;
+
+    final location = BusLocation(
+      busNumber: bus.busNumber,
+      latitude: latitude,
+      longitude: longitude,
+      speed: (data['speed'] as num?)?.toDouble() ?? 0,
+      timestamp: DateTime.tryParse(data['timestamp']?.toString() ?? '') ??
+          DateTime.now(),
+      userType:
+          data['entity_type'] == 'student' ? UserRole.student : UserRole.driver,
+      isSharedByStudent: data['entity_type'] == 'student',
+    );
+
+    setState(() {
+      _busLocations[bus.id] = location;
+      _updateCounts[bus.id] = (_updateCounts[bus.id] ?? 0) + 1;
+      _selectedBusId ??= bus.id;
+    });
+    _focusOnBus(bus.id);
   }
 
   void _focusOnBus(int busId) {

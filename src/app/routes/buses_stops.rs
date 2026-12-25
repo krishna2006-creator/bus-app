@@ -1,7 +1,7 @@
 use super::super::*;
 
 pub(super) async fn bus_json(id: i64, state: &AppState) -> ApiResult<Value> {
-    let row = sqlx::query("SELECT id,bus_number,route_name,capacity,driver_id,status,driver_phone FROM buses WHERE id=$1")
+    let row = sqlx::query("SELECT id,bus_number,route_name,capacity,driver_id,driver_name,status,driver_phone FROM buses WHERE id=$1")
         .bind(id).fetch_optional(&state.db).await.map_err(db_error)?
         .ok_or_else(|| not_found("Bus not found"))?;
     let stops = sqlx::query("SELECT id,bus_id,stop_name,latitude,longitude,stop_order,scheduled_time FROM bus_stops WHERE bus_id=$1 ORDER BY stop_order,id")
@@ -12,6 +12,7 @@ pub(super) async fn bus_json(id: i64, state: &AppState) -> ApiResult<Value> {
         "route_name": row.try_get::<Option<String>,_>("route_name").unwrap_or(None),
         "capacity": row.try_get::<Option<i64>,_>("capacity").unwrap_or(None),
         "driver_id": row.try_get::<Option<String>,_>("driver_id").unwrap_or(None),
+        "driver_name": row.try_get::<Option<String>,_>("driver_name").unwrap_or(None),
         "status": row.try_get::<Option<String>,_>("status").unwrap_or_else(|_| Some("active".into())),
         "driver_phone": row.try_get::<Option<String>,_>("driver_phone").unwrap_or(None),
         "stops": stops.iter().map(|s| json!({
@@ -56,9 +57,12 @@ pub(super) async fn list_buses(
 #[derive(Deserialize)]
 struct StopInput {
     stop_name: String,
-    latitude: f64,
-    longitude: f64,
+    #[serde(default)]
+    latitude: Option<f64>,
+    #[serde(default)]
+    longitude: Option<f64>,
     stop_order: i64,
+    #[serde(default)]
     scheduled_time: Option<String>,
 }
 
@@ -66,8 +70,11 @@ struct StopInput {
 pub(super) struct BusInput {
     bus_number: String,
     route_name: String,
-    capacity: i64,
+    #[serde(default)]
+    capacity: Option<i64>,
     driver_id: Option<String>,
+    #[serde(default)]
+    driver_name: Option<String>,
     #[serde(default = "active_status")]
     status: String,
     driver_phone: Option<String>,
@@ -87,8 +94,8 @@ pub(super) async fn create_bus(
     require_role(&user, &["admin", "staff"])?;
     validate_bus_input(&body)?;
     let mut transaction = state.db.begin().await.map_err(db_error)?;
-    let row = sqlx::query("INSERT INTO buses (bus_number,route_name,capacity,driver_id,status,driver_phone) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id")
-        .bind(&body.bus_number).bind(&body.route_name).bind(body.capacity).bind(&body.driver_id).bind(&body.status).bind(&body.driver_phone)
+    let row = sqlx::query("INSERT INTO buses (bus_number,route_name,capacity,driver_id,driver_name,status,driver_phone) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id")
+        .bind(&body.bus_number).bind(&body.route_name).bind(body.capacity).bind(&body.driver_id).bind(&body.driver_name).bind(&body.status).bind(&body.driver_phone)
         .fetch_one(&mut *transaction).await.map_err(db_error)?;
     let id: i64 = row.try_get("id").map_err(internal)?;
     for stop in body.stops {
@@ -101,20 +108,26 @@ pub(super) async fn create_bus(
 }
 
 fn validate_bus_input(body: &BusInput) -> ApiResult<()> {
-    if body.bus_number.trim().is_empty() || body.route_name.trim().is_empty() || body.capacity <= 0
+    if body.bus_number.trim().is_empty()
+        || body.route_name.trim().is_empty()
+        || body.capacity.is_some_and(|capacity| capacity <= 0)
     {
         return Err(bad_request(
-            "bus_number and route_name are required and capacity must be positive",
+            "bus_number and route_name are required and capacity must be positive when provided",
         ));
     }
     for stop in &body.stops {
-        if stop.stop_name.trim().is_empty()
-            || !stop.latitude.is_finite()
-            || !stop.longitude.is_finite()
-            || !(-90.0..=90.0).contains(&stop.latitude)
-            || !(-180.0..=180.0).contains(&stop.longitude)
-            || stop.stop_order < 0
-        {
+        let coordinates_valid = match (stop.latitude, stop.longitude) {
+            (Some(latitude), Some(longitude)) => {
+                latitude.is_finite()
+                    && longitude.is_finite()
+                    && (-90.0..=90.0).contains(&latitude)
+                    && (-180.0..=180.0).contains(&longitude)
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        if stop.stop_name.trim().is_empty() || !coordinates_valid || stop.stop_order < 0 {
             return Err(bad_request("Bus stop details are invalid"));
         }
     }
@@ -154,8 +167,8 @@ pub(super) async fn update_bus(
     require_role(&user, &["admin", "staff"])?;
     validate_bus_input(&body)?;
     let mut transaction = state.db.begin().await.map_err(db_error)?;
-    let result = sqlx::query("UPDATE buses SET bus_number=$1,route_name=$2,capacity=$3,driver_id=$4,status=$5,driver_phone=$6 WHERE id=$7")
-        .bind(&body.bus_number).bind(&body.route_name).bind(body.capacity).bind(&body.driver_id).bind(&body.status).bind(&body.driver_phone).bind(id)
+    let result = sqlx::query("UPDATE buses SET bus_number=$1,route_name=$2,capacity=$3,driver_id=$4,driver_name=$5,status=$6,driver_phone=$7 WHERE id=$8")
+        .bind(&body.bus_number).bind(&body.route_name).bind(body.capacity).bind(&body.driver_id).bind(&body.driver_name).bind(&body.status).bind(&body.driver_phone).bind(id)
         .execute(&mut *transaction).await.map_err(db_error)?;
     if result.rows_affected() == 0 {
         return Err(not_found("Bus not found"));

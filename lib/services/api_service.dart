@@ -28,7 +28,7 @@ class ApiService {
           'is_public': isPublic,
         }),
       );
-      if (response.statusCode == 200) {
+      if (response.statusCode >= 200 && response.statusCode < 300) {
         debugPrint('Location posted successfully');
         return true;
       } else {

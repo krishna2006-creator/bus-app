@@ -1,0 +1,2 @@
+ALTER TABLE buses
+    ADD COLUMN IF NOT EXISTS driver_name TEXT;
