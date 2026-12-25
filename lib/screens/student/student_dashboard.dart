@@ -283,6 +283,14 @@ class _StudentDashboardState extends State<StudentDashboard> {
                             onPressed: () => context
                                 .push('/student/share-location', extra: bus)),
                         IconButton(
+                          icon: const Icon(Icons.map, color: Colors.deepOrange),
+                          tooltip: 'Live tracking',
+                          onPressed: () => context.push(
+                            '/admin/track-bus',
+                            extra: bus,
+                          ),
+                        ),
+                        IconButton(
                           icon: Icon(
                               isPinned
                                   ? Icons.push_pin

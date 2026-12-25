@@ -144,7 +144,7 @@ class _TrackBusPageState extends State<TrackBusPage> {
       _channel!.stream.listen((message) {
         if (!mounted) return;
         final data = jsonDecode(message);
-        final type = data['type'];
+        final type = data['type']?.toString().toUpperCase();
         final payload = data['payload'] ?? data['data'] ?? data;
         final busIdStr =
             payload['bus_id']?.toString() ?? data['bus_id']?.toString();

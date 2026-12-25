@@ -143,9 +143,9 @@ fn prediction_json(
 
 async fn live_buses(state: &AppState, stop_id: Option<i64>) -> ApiResult<Vec<BusForPrediction>> {
     let query = if stop_id.is_some() {
-        "SELECT b.id,b.bus_number,b.route_name,l.latitude,l.longitude,l.speed FROM buses b JOIN LATERAL (SELECT latitude,longitude,speed FROM live_locations WHERE entity_id=b.id::TEXT AND entity_type='bus' ORDER BY timestamp DESC,id DESC LIMIT 1) l ON TRUE WHERE b.location_sharing_active=TRUE AND l.latitude IS NOT NULL AND EXISTS (SELECT 1 FROM bus_stops s WHERE s.bus_id=b.id AND s.id=$1) ORDER BY b.id"
+        "SELECT b.id,b.bus_number,b.route_name,l.latitude,l.longitude,l.speed FROM buses b JOIN LATERAL (SELECT latest.latitude,latest.longitude,latest.speed FROM (SELECT id,latitude,longitude,speed,timestamp FROM live_locations WHERE entity_type='bus' AND entity_id=b.id::TEXT AND b.location_sharing_active=TRUE AND timestamp>=CURRENT_TIMESTAMP-INTERVAL '10 minutes' UNION ALL SELECT id,latitude,longitude,speed,timestamp FROM live_locations WHERE entity_type='student' AND bus_id=b.id AND timestamp>=CURRENT_TIMESTAMP-INTERVAL '10 minutes') latest ORDER BY latest.timestamp DESC,latest.id DESC LIMIT 1) l ON TRUE WHERE EXISTS (SELECT 1 FROM bus_stops s WHERE s.bus_id=b.id AND s.id=$1) ORDER BY b.id"
     } else {
-        "SELECT b.id,b.bus_number,b.route_name,l.latitude,l.longitude,l.speed FROM buses b JOIN LATERAL (SELECT latitude,longitude,speed FROM live_locations WHERE entity_id=b.id::TEXT AND entity_type='bus' ORDER BY timestamp DESC,id DESC LIMIT 1) l ON TRUE WHERE b.location_sharing_active=TRUE ORDER BY b.id"
+        "SELECT b.id,b.bus_number,b.route_name,l.latitude,l.longitude,l.speed FROM buses b JOIN LATERAL (SELECT latest.latitude,latest.longitude,latest.speed FROM (SELECT id,latitude,longitude,speed,timestamp FROM live_locations WHERE entity_type='bus' AND entity_id=b.id::TEXT AND b.location_sharing_active=TRUE AND timestamp>=CURRENT_TIMESTAMP-INTERVAL '10 minutes' UNION ALL SELECT id,latitude,longitude,speed,timestamp FROM live_locations WHERE entity_type='student' AND bus_id=b.id AND timestamp>=CURRENT_TIMESTAMP-INTERVAL '10 minutes') latest ORDER BY latest.timestamp DESC,latest.id DESC LIMIT 1) l ON TRUE ORDER BY b.id"
     };
     let rows = if let Some(id) = stop_id {
         sqlx::query(query)

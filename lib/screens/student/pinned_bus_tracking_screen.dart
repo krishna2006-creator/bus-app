@@ -69,7 +69,7 @@ class _PinnedBusTrackingScreenState extends State<PinnedBusTrackingScreen> {
           (message) {
             try {
               final data = json.jsonDecode(message);
-              final type = data['type'];
+              final type = data['type']?.toString().toUpperCase();
               final locData = data['payload'] ?? data['data'] ?? data;
 
               if (type == 'LOCATION_UPDATE' || type == 'LAST_KNOWN_LOCATION') {

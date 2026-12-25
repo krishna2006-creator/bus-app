@@ -76,7 +76,7 @@ class _SharedBusTrackingScreenState extends State<SharedBusTrackingScreen> {
       _channel = WebSocketChannel.connect(Uri.parse(url));
       _channel!.stream.listen((message) {
         final data = jsonDecode(message);
-        final type = data['type'];
+        final type = data['type']?.toString().toUpperCase();
         final payload = data['payload'] ?? data['data'] ?? data;
         final senderId =
             (payload['id'] ?? payload['user_id'] ?? 'unknown').toString();

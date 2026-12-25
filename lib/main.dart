@@ -140,7 +140,7 @@ void main() async {
     notificationService,
     authService,
   );
-  
+
   // CRITICAL FIX: Always start monitoring for a logged-in user at launch. The
   // monitor is a cheap no-op when there are no pinned buses, but keeping it
   // running means a bus pinned later in the session is detected within ~1s.
@@ -155,7 +155,7 @@ void main() async {
     debugPrint('🚌 Main: Logout - stopping monitoring');
     pinnedBusMonitorService.stopMonitoring();
   });
-  
+
   // CRITICAL FIX: Single merged post-login callback. The old code registered
   // TWO setNotificationCallback calls; the second overwrote the first, so the
   // notification-service reconnect after login was silently dropped. Both jobs
@@ -169,7 +169,8 @@ void main() async {
     }
     await Future.delayed(const Duration(milliseconds: 500));
     if (authService.currentUser != null) {
-      debugPrint('🌙 Main: (Re)starting pinned bus monitoring for user $userId');
+      debugPrint(
+          '🌙 Main: (Re)starting pinned bus monitoring for user $userId');
       pinnedBusMonitorService.startMonitoring();
     }
   });
@@ -551,7 +552,7 @@ class MyApp extends StatelessWidget {
               path: '/staff/live-tracking',
               name: 'staff-live-tracking',
               pageBuilder: (context, state) => MaterialPage(
-                child: LiveTrackingMapScreen(showOnlyPinnedBuses: true),
+                child: LiveTrackingMapScreen(showOnlyPinnedBuses: false),
               ),
             ),
             GoRoute(

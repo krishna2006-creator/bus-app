@@ -41,11 +41,14 @@ class LocationService extends ChangeNotifier {
     _websocketSubscription?.cancel();
     _websocketSubscription = messageStream.listen((data) {
       try {
-        final type = data['type'] as String? ?? '';
+        final type = (data['type'] as String? ?? '').toUpperCase();
+        final payload = data['payload'] as Map<String, dynamic>? ?? data;
 
         // Handle STOP_SHARING - remove marker immediately
         if (type == 'STOP_SHARING') {
-          final busId = data['bus_id']?.toString() ?? '';
+          final busId = payload['bus_number']?.toString() ??
+              payload['bus_id']?.toString() ??
+              '';
           if (busId.isNotEmpty) {
             removeLocation(busId);
             debugPrint('🗑️ Removed $busId via STOP_SHARING');
@@ -54,7 +57,9 @@ class LocationService extends ChangeNotifier {
         }
 
         if (type == 'LOCATION_CLEARED') {
-          final busId = data['bus_id']?.toString() ?? '';
+          final busId = payload['bus_number']?.toString() ??
+              payload['bus_id']?.toString() ??
+              '';
           if (busId.isNotEmpty) {
             removeLocation(busId);
             debugPrint('🗑️ Cleared location for bus $busId');
@@ -63,42 +68,35 @@ class LocationService extends ChangeNotifier {
         }
 
         if (type == 'LOCATION_UPDATE') {
-          final latitude = (data['latitude'] as num?)?.toDouble() ?? 0.0;
-          final longitude = (data['longitude'] as num?)?.toDouble() ?? 0.0;
-          final speed = (data['speed'] as num?)?.toDouble() ?? 0.0;
-          final payload = data['payload'] as Map<String, dynamic>?;
+          final latitude = (payload['latitude'] as num?)?.toDouble() ?? 0.0;
+          final longitude = (payload['longitude'] as num?)?.toDouble() ?? 0.0;
+          final speed = (payload['speed'] as num?)?.toDouble() ?? 0.0;
           final role = (data['role'] as String?)?.toLowerCase() ??
-              (payload?['user_role'] as String?)?.toLowerCase() ??
-              (payload?['role'] as String?)?.toLowerCase() ??
+              (payload['user_role'] as String?)?.toLowerCase() ??
+              (payload['role'] as String?)?.toLowerCase() ??
               '';
 
-          final payloadBusId =
-              payload?['bus_id']?.toString() ?? payload?['id']?.toString();
-          final payloadLat = (payload?['latitude'] as num?)?.toDouble();
-          final payloadLng = (payload?['longitude'] as num?)?.toDouble();
-
-          final effectiveBusId = data['bus_id']?.toString() ??
-              data['id']?.toString() ??
-              payloadBusId ??
+          final effectiveBusId = payload['bus_number']?.toString() ??
+              payload['bus_id']?.toString() ??
+              payload['id']?.toString() ??
               '';
-
-          final effectiveLatitude =
-              latitude != 0.0 ? latitude : (payloadLat ?? 0.0);
-          final effectiveLongitude =
-              longitude != 0.0 ? longitude : (payloadLng ?? 0.0);
 
           if (effectiveBusId.isNotEmpty &&
-              effectiveLatitude != 0.0 &&
-              effectiveLongitude != 0.0) {
+              (latitude != 0.0 || longitude != 0.0)) {
             final location = BusLocation(
               busNumber: effectiveBusId,
-              latitude: effectiveLatitude,
-              longitude: effectiveLongitude,
+              latitude: latitude,
+              longitude: longitude,
               speed: speed,
-              timestamp: DateTime.now(),
-              userType: role == 'driver' ? UserRole.driver : UserRole.student,
-              isSharedByStudent: (payload?['is_public'] == true) ||
-                  (data['is_public'] == true) ||
+              timestamp:
+                  DateTime.tryParse(payload['timestamp']?.toString() ?? '') ??
+                      DateTime.now(),
+              userType: role == 'driver' || payload['entity_type'] == 'bus'
+                  ? UserRole.driver
+                  : UserRole.student,
+              isSharedByStudent: payload['entity_type'] == 'student' ||
+                  payload['is_public'] == true ||
+                  data['is_public'] == true ||
                   role == 'student',
             );
             updateLocation(location);
@@ -139,24 +137,34 @@ class LocationService extends ChangeNotifier {
   Future<void> fetchAllLatestLocations() async {
     try {
       final response = await http.get(
-        Uri.parse('${ApiService.baseUrl}/tracking/locations/all-latest'),
+        Uri.parse('${ApiService.baseUrl}/tracking/locations/active'),
         headers: await ApiService.getHeaders(),
       );
       if (response.statusCode == 200) {
         final List<dynamic> data = json.decode(response.body);
+        _driverLocations = {};
+        _studentLocations = {};
         for (var item in data) {
           try {
             final location = BusLocation(
-              busNumber: item['entity_id']?.toString() ?? '',
+              busNumber: item['bus_number']?.toString() ??
+                  item['entity_id']?.toString() ??
+                  '',
               latitude: (item['latitude'] as num?)?.toDouble() ?? 0.0,
               longitude: (item['longitude'] as num?)?.toDouble() ?? 0.0,
               speed: (item['speed'] as num?)?.toDouble() ?? 0.0,
               timestamp: DateTime.parse(item['timestamp'] as String? ??
                   DateTime.now().toIso8601String()),
-              userType: UserRole.driver,
-              isSharedByStudent: false,
+              userType: item['entity_type'] == 'student'
+                  ? UserRole.student
+                  : UserRole.driver,
+              isSharedByStudent: item['entity_type'] == 'student',
             );
-            _driverLocations[location.busNumber] = location;
+            if (location.userType == UserRole.student) {
+              _studentLocations[location.busNumber] = location;
+            } else {
+              _driverLocations[location.busNumber] = location;
+            }
           } catch (e) {
             debugPrint('Error parsing location: $e');
           }

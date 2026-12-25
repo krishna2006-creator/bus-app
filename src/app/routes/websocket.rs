@@ -86,7 +86,7 @@ async fn upgrade(
                                     }
                                     let result = if entity_type == "student" {
                                         sqlx::query(super::tracking_notify::STUDENT_LOCATION_UPSERT)
-                                            .bind(&entity_id).bind(lat).bind(lng).bind(speed).bind(bearing).bind(accuracy)
+                                            .bind(&entity_id).bind(bus).bind(lat).bind(lng).bind(speed).bind(bearing).bind(accuracy)
                                             .execute(&state.db).await
                                     } else {
                                         sqlx::query("INSERT INTO live_locations(entity_id,entity_type,latitude,longitude,speed,bearing,accuracy) VALUES($1,$2,$3,$4,$5,$6,$7)")

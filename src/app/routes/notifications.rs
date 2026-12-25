@@ -161,8 +161,45 @@ pub(super) async fn notify_pinned_bus(
     category: &str,
     data: Value,
 ) {
-    let users = sqlx::query("SELECT DISTINCT p.user_id AS id FROM pinned_buses p JOIN buses b ON b.id=$1 WHERE p.bus_id=$1 OR p.bus_number=b.bus_number")
+    notify_pinned_users(state, bus_id, None, false, title, message, category, data).await;
+}
+
+pub(super) async fn notify_pinned_students_except(
+    state: &AppState,
+    bus_id: i64,
+    exclude_user_id: &str,
+    title: &str,
+    message: &str,
+    category: &str,
+    data: Value,
+) {
+    notify_pinned_users(
+        state,
+        bus_id,
+        Some(exclude_user_id),
+        true,
+        title,
+        message,
+        category,
+        data,
+    )
+    .await;
+}
+
+async fn notify_pinned_users(
+    state: &AppState,
+    bus_id: i64,
+    exclude_user_id: Option<&str>,
+    students_only: bool,
+    title: &str,
+    message: &str,
+    category: &str,
+    data: Value,
+) {
+    let users = sqlx::query("SELECT DISTINCT p.user_id AS id FROM pinned_buses p JOIN buses b ON b.id=$1 WHERE (p.bus_id=$1 OR p.bus_number=b.bus_number) AND ($2::TEXT IS NULL OR p.user_id<>$2) AND (NOT $3 OR EXISTS(SELECT 1 FROM users u WHERE u.id=p.user_id AND LOWER(u.role)='student'))")
         .bind(bus_id)
+        .bind(exclude_user_id)
+        .bind(students_only)
         .fetch_all(&state.db)
         .await;
     let users = match users {

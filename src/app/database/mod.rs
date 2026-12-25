@@ -3,6 +3,7 @@ use super::*;
 const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0001_initial_schema.sql"),
     include_str!("../../../migrations/0002_student_location_upsert.sql"),
+    include_str!("../../../migrations/0003_student_location_bus.sql"),
 ];
 
 pub(super) async fn migrate(pool: &PgPool) -> Result<(), sqlx::Error> {

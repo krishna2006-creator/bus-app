@@ -337,9 +337,9 @@ pub(super) async fn bus_location(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<Value>> {
-    let row = sqlx::query("SELECT l.id,l.entity_id,l.latitude,l.longitude,l.speed,l.bearing,CAST(l.timestamp AS TEXT) AS timestamp FROM live_locations l JOIN buses b ON b.id::TEXT=l.entity_id WHERE l.entity_id=$1 AND l.entity_type='bus' AND b.location_sharing_active=TRUE ORDER BY l.timestamp DESC,l.id DESC LIMIT 1")
-        .bind(id.to_string()).fetch_optional(&state.db).await.map_err(db_error)?;
-    Ok(Json(row.map(|r| json!({"id":r.try_get::<i64,_>("id").unwrap_or_default(),"bus_id":id,"user_id":r.try_get::<String,_>("entity_id").unwrap_or_default(),"latitude":r.try_get::<f64,_>("latitude").unwrap_or_default(),"longitude":r.try_get::<f64,_>("longitude").unwrap_or_default(),"speed":r.try_get::<f64,_>("speed").unwrap_or_default(),"direction":r.try_get::<f64,_>("bearing").unwrap_or_default(),"source_type":"live","timestamp":r.try_get::<String,_>("timestamp").unwrap_or_default()})).unwrap_or(Value::Null)))
+    let row = sqlx::query("SELECT l.id,l.entity_id,l.entity_type,l.latitude,l.longitude,l.speed,l.bearing,CAST(l.timestamp AS TEXT) AS timestamp FROM live_locations l WHERE l.entity_type='bus' AND l.entity_id=$1 AND EXISTS(SELECT 1 FROM buses b WHERE b.id=$2 AND b.location_sharing_active=TRUE) UNION ALL SELECT l.id,l.entity_id,l.entity_type,l.latitude,l.longitude,l.speed,l.bearing,CAST(l.timestamp AS TEXT) AS timestamp FROM live_locations l WHERE l.entity_type='student' AND l.bus_id=$2 AND l.timestamp>=CURRENT_TIMESTAMP-INTERVAL '10 minutes' ORDER BY timestamp DESC,id DESC LIMIT 1")
+        .bind(id.to_string()).bind(id).fetch_optional(&state.db).await.map_err(db_error)?;
+    Ok(Json(row.map(|r| json!({"id":r.try_get::<i64,_>("id").unwrap_or_default(),"bus_id":id,"user_id":r.try_get::<String,_>("entity_id").unwrap_or_default(),"entity_type":r.try_get::<String,_>("entity_type").unwrap_or_default(),"latitude":r.try_get::<f64,_>("latitude").unwrap_or_default(),"longitude":r.try_get::<f64,_>("longitude").unwrap_or_default(),"speed":r.try_get::<f64,_>("speed").unwrap_or_default(),"direction":r.try_get::<f64,_>("bearing").unwrap_or_default(),"source_type":"live","timestamp":r.try_get::<String,_>("timestamp").unwrap_or_default()})).unwrap_or(Value::Null)))
 }
 
 pub(super) async fn start_tracking(
