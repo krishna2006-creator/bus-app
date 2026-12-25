@@ -29,7 +29,9 @@ class StopPredictionProvider with ChangeNotifier {
   List<BusStop> _allStops = [];
   bool _isLoading = false;
   String? _error;
+  String? _predictionNotice;
   bool _isFollowingBus = true;
+  bool _isFetchingPredictions = false;
 
   // Live tracking data (admin-style)
   double _busDistanceKm = 0.0;
@@ -53,6 +55,7 @@ class StopPredictionProvider with ChangeNotifier {
   bool get isLoading => _isLoading;
   bool get isFollowingBus => _isFollowingBus;
   String? get error => _error;
+  String? get predictionNotice => _predictionNotice;
 
   // Live tracking getters
   double get busDistanceKm => _busDistanceKm;
@@ -138,7 +141,9 @@ class StopPredictionProvider with ChangeNotifier {
     // 2. Fallback: try backend
     try {
       final boardingPoint = await ApiService.getBoardingPoint();
-      if (boardingPoint != null && boardingPoint['latitude'] != null && boardingPoint['longitude'] != null) {
+      if (boardingPoint != null &&
+          boardingPoint['latitude'] != null &&
+          boardingPoint['longitude'] != null) {
         _selectedStop = BusStop(
           id: boardingPoint['id'] ?? 0,
           name: boardingPoint['name'] ?? 'Selected Stop',
@@ -170,7 +175,8 @@ class StopPredictionProvider with ChangeNotifier {
   Future<void> _requestLocationPermission() async {
     try {
       final permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied || permission == LocationPermission.deniedForever) {
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
         await Geolocator.requestPermission();
       }
     } catch (e) {
@@ -196,6 +202,7 @@ class StopPredictionProvider with ChangeNotifier {
     _liveBusLocation = null;
     _searchResults = List.from(_allStops);
     _error = null;
+    _predictionNotice = null;
     _isFollowingBus = true;
     _isBusLive = false;
     _busDistanceKm = 0;
@@ -256,7 +263,8 @@ class StopPredictionProvider with ChangeNotifier {
           try {
             final data = json.decode(message);
             debugPrint('WebSocket Update: ${data['type']}');
-            if (data['type'] == 'PREDICTION_UPDATE') {
+            final messageType = (data['type'] as String? ?? '').toUpperCase();
+            if (messageType == 'PREDICTION_UPDATE') {
               _prediction = PredictionResponse.fromJson(data['payload']);
               // Update live tracking data from prediction
               _busDistanceKm = _prediction?.distanceKm ?? 0;
@@ -264,26 +272,28 @@ class StopPredictionProvider with ChangeNotifier {
               _busStatus = _prediction?.status ?? 'Approaching';
               _isBusLive = true;
               notifyListeners();
-            } else if (data['type'] == 'LOCATION_UPDATE') {
+            } else if (messageType == 'LOCATION_UPDATE') {
               final loc = data['payload'] ?? data['data'] ?? data;
-              final incomingBusId = (loc['bus_id'] ?? loc['id'] ?? '').toString();
+              final incomingBusId =
+                  (loc['bus_id'] ?? loc['id'] ?? '').toString();
 
               bool isRelevant = false;
-              if (_prediction != null && _prediction!.busId.toString() == incomingBusId) {
+              if (_prediction != null &&
+                  _prediction!.busId.toString() == incomingBusId) {
                 isRelevant = true;
-              } else if (_predictions.any((p) => p.busId.toString() == incomingBusId)) {
+              } else if (_predictions
+                  .any((p) => p.busId.toString() == incomingBusId)) {
                 isRelevant = true;
               }
 
-              if (!isRelevant && _predictions.isNotEmpty) {
-                return;
-              }
+              if (!isRelevant) return;
 
               // The stop-prediction socket only publishes the official driver
               // coordinate. Do not let student-shared coordinates move this map.
-              final source = (loc['source_type'] ?? loc['user_type'] ?? 'driver')
-                  .toString()
-                  .toLowerCase();
+              final source =
+                  (loc['source_type'] ?? loc['user_type'] ?? 'driver')
+                      .toString()
+                      .toLowerCase();
               if (source != 'driver' && source != 'official') return;
 
               _liveBusLocation = BusLocation(
@@ -310,12 +320,13 @@ class StopPredictionProvider with ChangeNotifier {
                   _selectedStop!.location.latitude,
                   _selectedStop!.location.longitude,
                 );
-                _busEtaMinutes = _busSpeedKmh > 0
-                    ? ((_busDistanceKm / _busSpeedKmh) * 60).round()
-                    : 0;
-                _busStatus = _busDistanceKm < 0.25
-                    ? 'Bus Arriving'
-                    : 'Bus Approaching';
+                _busEtaMinutes = _busDistanceKm <= 0.05
+                    ? 0
+                    : _busSpeedKmh > 0
+                        ? ((_busDistanceKm / _busSpeedKmh) * 60).ceil()
+                        : 0;
+                _busStatus =
+                    _busDistanceKm < 0.25 ? 'Bus Arriving' : 'Bus Approaching';
               }
 
               notifyListeners();
@@ -339,7 +350,8 @@ class StopPredictionProvider with ChangeNotifier {
     }
   }
 
-  double _calculateDistance(double lat1, double lng1, double lat2, double lng2) {
+  double _calculateDistance(
+      double lat1, double lng1, double lat2, double lng2) {
     const R = 6371.0; // Earth radius in km
     final dLat = _degToRad(lat2 - lat1);
     final dLng = _degToRad(lng2 - lng1);
@@ -406,7 +418,8 @@ class StopPredictionProvider with ChangeNotifier {
     // Only ONE preview at a time - clear any existing preview first
     _previewStop = BusStop(
       id: -2,
-      name: "Dropped Pin (${location.latitude.toStringAsFixed(4)}, ${location.longitude.toStringAsFixed(4)})",
+      name:
+          "Dropped Pin (${location.latitude.toStringAsFixed(4)}, ${location.longitude.toStringAsFixed(4)})",
       location: location,
     );
     notifyListeners();
@@ -419,16 +432,27 @@ class StopPredictionProvider with ChangeNotifier {
 
   Future<void> selectStop(BusStop stop) async {
     final targetStop = stop;
-    debugPrint("User selected boarding point: ${targetStop.name} at ${targetStop.location.latitude}, ${targetStop.location.longitude}");
+    debugPrint(
+        "User selected boarding point: ${targetStop.name} at ${targetStop.location.latitude}, ${targetStop.location.longitude}");
 
     _error = null;
+    _predictionNotice = 'Updating bus predictions...';
+    _predictions = [];
+    _prediction = null;
+    _liveBusLocation = null;
+    _isBusLive = false;
+    _busDistanceKm = 0;
+    _busSpeedKmh = 0;
+    _busEtaMinutes = 0;
+    _busStatus = 'Updating predictions...';
     _isLoading = true;
     notifyListeners();
 
     try {
       bool success;
       if (stop.id < 0) {
-        success = await ApiService.setBoardingPointByCoordinates(targetStop.location.latitude, targetStop.location.longitude);
+        success = await ApiService.setBoardingPointByCoordinates(
+            targetStop.location.latitude, targetStop.location.longitude);
       } else {
         success = await ApiService.updateUserBoardingStop(targetStop.id);
       }
@@ -476,6 +500,7 @@ class StopPredictionProvider with ChangeNotifier {
     _busSpeedKmh = 0;
     _busEtaMinutes = 0;
     _busStatus = 'Waiting for bus...';
+    _predictionNotice = null;
     notifyListeners();
   }
 
@@ -496,36 +521,44 @@ class StopPredictionProvider with ChangeNotifier {
   }
 
   Future<void> _fetchPredictionsForStop(int stopId) async {
+    if (_isFetchingPredictions || _selectedStop == null) return;
+    _isFetchingPredictions = true;
     _isLoading = true;
     notifyListeners();
 
     try {
-      final headers = await ApiService.getHeaders();
-      final uri = stopId >= 0
-          ? Uri.parse('${ApiService.baseUrl}/stops/$stopId/predictions')
-          : Uri.parse(
-              '${ApiService.baseUrl}/stops/predictions'
-              '?latitude=${_selectedStop?.location.latitude}'
-              '&longitude=${_selectedStop?.location.longitude}');
-      final response = await http.get(
-        uri,
-        headers: headers,
+      final pinnedBuses = await _getPinnedBuses();
+      final normalizedPinned =
+          pinnedBuses.map((number) => number.trim().toLowerCase()).toSet();
+      if (normalizedPinned.isEmpty) {
+        _predictions = [];
+        _prediction = null;
+        _isBusLive = false;
+        _busDistanceKm = 0;
+        _busEtaMinutes = 0;
+        _busStatus = 'Pin a bus to see its ETA';
+        _predictionNotice = 'Pin a bus to see its live ETA.';
+        return;
+      }
+
+      final stop = _selectedStop!;
+      final uri = Uri.parse('${ApiService.baseUrl}/stops/predictions').replace(
+        queryParameters: {
+          'latitude': stop.location.latitude.toStringAsPrecision(10),
+          'longitude': stop.location.longitude.toStringAsPrecision(10),
+        },
       );
+      final response = await http.get(uri).timeout(const Duration(seconds: 20));
 
       if (response.statusCode == 200 && response.body.isNotEmpty) {
         final List<dynamic> data = json.decode(response.body);
         var allPredictions = data
-            .map((json) => PredictionResponse.fromJson(json as Map<String, dynamic>))
+            .map((json) =>
+                PredictionResponse.fromJson(json as Map<String, dynamic>))
             .toList();
 
-        // CRITICAL: Only track PINNED buses, not all buses
-        // Get user's pinned buses from persisted storage
-        final pinnedBuses = await _getPinnedBuses();
-
-        // A stop prediction is only useful for buses the student pinned.
-        // Never fall back to displaying every bus when the pin list is empty.
-        final normalizedPinned =
-            pinnedBuses.map((number) => number.trim().toLowerCase()).toSet();
+        // Filter to pinned buses after asking the backend for routes to this
+        // exact boarding coordinate; stop-to-bus database links may be stale.
         allPredictions = allPredictions
             .where((p) =>
                 normalizedPinned.contains(p.busNumber.trim().toLowerCase()))
@@ -540,21 +573,43 @@ class StopPredictionProvider with ChangeNotifier {
           _busEtaMinutes = _prediction!.etaMinutes;
           _busStatus = _prediction!.status;
           _isBusLive = true;
+          _predictionNotice = null;
         } else {
           _prediction = null;
           _isBusLive = false;
+          _busDistanceKm = 0;
+          _busSpeedKmh = 0;
+          _busEtaMinutes = 0;
+          _busStatus = 'Waiting for pinned bus';
+          _predictionNotice =
+              'No pinned bus is sharing a live location right now.';
         }
       } else {
+        debugPrint(
+            'Prediction request failed: ${response.statusCode} ${response.body}');
         _predictions = [];
         _prediction = null;
         _isBusLive = false;
+        _busDistanceKm = 0;
+        _busSpeedKmh = 0;
+        _busEtaMinutes = 0;
+        _busStatus = 'No live buses';
+        _predictionNotice = 'No buses are sharing live locations right now.';
       }
     } catch (e) {
       debugPrint("Error fetching predictions for stop $stopId: $e");
-      _predictions = [];
-      _prediction = null;
-      _isBusLive = false;
+      if (_prediction == null) {
+        _predictions = [];
+        _isBusLive = false;
+        _busDistanceKm = 0;
+        _busSpeedKmh = 0;
+        _busEtaMinutes = 0;
+        _busStatus = 'Prediction unavailable';
+        _predictionNotice =
+            'Could not update bus predictions. Check your connection and try again.';
+      }
     } finally {
+      _isFetchingPredictions = false;
       _isLoading = false;
       notifyListeners();
     }

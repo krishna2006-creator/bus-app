@@ -19,7 +19,7 @@ async fn road_route(
     end_longitude: f64,
 ) -> (f64, f64, Vec<[f64; 2]>) {
     let url = format!(
-        "https://router.project-osrm.org/route/v1/driving/{start_longitude},{start_latitude};{end_longitude},{end_latitude}?overview=simplified&geometries=geojson&steps=false"
+        "https://router.project-osrm.org/route/v1/driving/{start_longitude},{start_latitude};{end_longitude},{end_latitude}?overview=full&geometries=geojson&steps=false"
     );
     match reqwest::Client::new()
         .get(url)

@@ -23,6 +23,8 @@ class _StopPredictionScreenV2State extends State<StopPredictionScreenV2> {
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
   Timer? _debounce;
+  StopPredictionProvider? _predictionProvider;
+  String? _lastFittedRouteKey;
 
   bool _isSearchFocused = false;
 
@@ -41,6 +43,8 @@ class _StopPredictionScreenV2State extends State<StopPredictionScreenV2> {
     Future.microtask(() {
       if (!mounted) return;
       final provider = context.read<StopPredictionProvider>();
+      _predictionProvider = provider;
+      provider.addListener(_fitPredictionRoute);
       final liveTracking = context.read<LiveTrackingService>();
       provider.setLiveTrackingService(liveTracking);
       provider.initAsync();
@@ -49,6 +53,7 @@ class _StopPredictionScreenV2State extends State<StopPredictionScreenV2> {
 
   @override
   void dispose() {
+    _predictionProvider?.removeListener(_fitPredictionRoute);
     _searchController.dispose();
     _searchFocus.dispose();
     _mapController.dispose();
@@ -88,6 +93,40 @@ class _StopPredictionScreenV2State extends State<StopPredictionScreenV2> {
     );
   }
 
+  void _fitPredictionRoute() {
+    final stop = _predictionProvider?.selectedStop;
+    final prediction = _predictionProvider?.prediction;
+    if (stop == null ||
+        prediction == null ||
+        prediction.routePoints.length < 2) {
+      return;
+    }
+
+    final routeKey =
+        '${prediction.busId}:${stop.location.latitude}:${stop.location.longitude}';
+    if (_lastFittedRouteKey == routeKey) return;
+    _lastFittedRouteKey = routeKey;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final bounds = LatLngBounds.fromPoints([
+        ...prediction.routePoints,
+        stop.location,
+      ]);
+      _mapController.fitCamera(
+        CameraFit.bounds(
+          bounds: bounds,
+          padding: const EdgeInsets.only(
+            top: 110,
+            left: 48,
+            right: 48,
+            bottom: 280,
+          ),
+        ),
+      );
+    });
+  }
+
   void _onSearchFocusChanged() {
     setState(() {
       _isSearchFocused = _searchFocus.hasFocus;
@@ -95,6 +134,7 @@ class _StopPredictionScreenV2State extends State<StopPredictionScreenV2> {
   }
 
   void _selectStop(BusStop stop) {
+    _lastFittedRouteKey = null;
     final provider = context.read<StopPredictionProvider>();
     provider.setPreviewStop(stop);
     _searchController.text = stop.name; // Keep the name in the bar for context
@@ -131,6 +171,7 @@ class _StopPredictionScreenV2State extends State<StopPredictionScreenV2> {
   }
 
   void _changeStop() {
+    _lastFittedRouteKey = null;
     final provider = context.read<StopPredictionProvider>();
     _searchController.clear();
     provider.clearSelection();
@@ -314,8 +355,13 @@ class _StopPredictionScreenV2State extends State<StopPredictionScreenV2> {
                       polylines: [
                         Polyline(
                           points: prediction!.routePoints,
+                          color: Colors.white,
+                          strokeWidth: 9,
+                        ),
+                        Polyline(
+                          points: prediction.routePoints,
                           color: Colors.blue,
-                          strokeWidth: 4,
+                          strokeWidth: 5,
                         ),
                       ],
                     ),
@@ -576,22 +622,31 @@ class _StopPredictionScreenV2State extends State<StopPredictionScreenV2> {
                                     ),
                                     _buildLiveInfo(
                                       'Distance',
-                                      '${provider.busDistanceKm.toStringAsFixed(1)} km',
+                                      provider.prediction == null
+                                          ? '--'
+                                          : '${provider.busDistanceKm.toStringAsFixed(1)} km',
                                     ),
                                     _buildLiveInfo(
                                       'Speed',
-                                      '${provider.busSpeedKmh.toStringAsFixed(0)} km/h',
+                                      provider.liveBusLocation == null
+                                          ? '--'
+                                          : '${provider.busSpeedKmh.toStringAsFixed(0)} km/h',
                                     ),
                                     _buildLiveInfo(
                                       'ETA',
-                                      '${provider.busEtaMinutes} min',
+                                      provider.prediction == null
+                                          ? '--'
+                                          : provider.busEtaMinutes <= 0
+                                              ? 'Arriving'
+                                              : '${provider.busEtaMinutes} min',
                                     ),
                                   ],
                                 ),
                                 if (!provider.isBusLive) ...[
                                   const SizedBox(height: 8),
-                                  const Text(
-                                    'Waiting for bus to start sharing location...',
+                                  Text(
+                                    provider.predictionNotice ??
+                                        'Waiting for a live bus location...',
                                     style: TextStyle(
                                       fontSize: 12,
                                       color: Colors.grey,
