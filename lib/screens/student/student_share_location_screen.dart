@@ -1,18 +1,13 @@
-import 'dart:async';
-import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:provider/provider.dart';
 import 'package:go_router/go_router.dart';
-import 'package:web_socket_channel/web_socket_channel.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:agni_college_bus_tracker/models/bus.dart';
-import 'package:agni_college_bus_tracker/models/bus_location.dart';
-import 'package:agni_college_bus_tracker/models/user.dart';
 import 'package:agni_college_bus_tracker/services/location_service.dart';
-import 'package:agni_college_bus_tracker/services/auth_service.dart';
-import 'package:agni_college_bus_tracker/services/api_service.dart';
 import 'package:agni_college_bus_tracker/config/app_config.dart';
 import 'package:agni_college_bus_tracker/widgets/pop_scope.dart';
 
@@ -31,19 +26,15 @@ class _StudentShareLocationScreenState
     extends State<StudentShareLocationScreen> {
   final MapController _mapController = MapController();
 
-  StreamSubscription<Position>? _positionSub;
-  WebSocketChannel? _locationChannel;
   LatLng? _currentPos;
   bool _isSharing = false;
   bool _isManualRefreshing = false;
   int _updateCount = 0;
   double _accuracy = 0;
   double _speed = 0;
+  DateTime? _lastDisplayedLocationTime;
   String _statusMessage = 'Starting location sharing...';
-
-  /// Auto-refresh timer ensures location updates every 3 seconds
-  /// for accurate real-time location sharing
-  Timer? _autoRefreshTimer;
+  LocationService? _locationService;
 
   @override
   void initState() {
@@ -55,23 +46,21 @@ class _StudentShareLocationScreenState
       });
       return;
     }
+    _locationService = context.read<LocationService>();
+    _locationService!.addListener(_onLocationServiceChanged);
+    _isSharing = _locationService!.isStudentLocationSharing &&
+        _locationService!.sharingBusId == widget.bus.id;
     _startSharing();
   }
 
   @override
   void dispose() {
-    _autoRefreshTimer?.cancel();
-    _positionSub?.cancel();
-    _locationChannel?.sink.close();
+    _locationService?.removeListener(_onLocationServiceChanged);
     super.dispose();
   }
 
   Future<void> _startSharing() async {
     try {
-      final authService = context.read<AuthService>();
-      final user = authService.currentUser;
-      if (user == null) return;
-
       var permission = await Geolocator.checkPermission();
       if (permission == LocationPermission.denied) {
         permission = await Geolocator.requestPermission();
@@ -85,169 +74,98 @@ class _StudentShareLocationScreenState
         }
         return;
       }
+      if (defaultTargetPlatform == TargetPlatform.iOS &&
+          permission != LocationPermission.always) {
+        final alwaysPermission = await Permission.locationAlways.request();
+        if (!alwaysPermission.isGranted) {
+          _setStatus(
+            'Allow location access Always to share while the app is in the background.',
+            isError: true,
+          );
+          return;
+        }
+      }
 
-      setState(() {
-        _isSharing = true;
-        _statusMessage = 'Sharing location...';
-      });
-
-      await _setupLocationWebSocket();
-
-      _positionSub = Geolocator.getPositionStream(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-          distanceFilter: 0,
-        ),
-      ).listen((Position pos) {
-        // Fire-and-forget: don't block UI on HTTP
-        _updateLocationLocallyAndOnServer(pos);
-      }, onError: (e) {
-        debugPrint('Geolocator stream error: $e');
-        _setStatus('Error: $e', isError: true);
-      });
-
-      /// Auto-refresh location every 3 seconds for accurate real-time sharing
-      _startAutoRefresh();
+      await _locationService!.startStudentLocationSharing(
+        busId: widget.bus.id,
+        busNumber: widget.bus.busNumber,
+      );
+      if (mounted) {
+        setState(() {
+          _isSharing = true;
+          _statusMessage = 'Sharing location...';
+        });
+      }
     } catch (e) {
       debugPrint('Error in _startSharing: $e');
       _setStatus('Error: $e', isError: true);
     }
   }
 
-  /// Auto-refresh location every 3 seconds for accurate real-time sharing
-  void _startAutoRefresh() {
-    _autoRefreshTimer?.cancel();
-    _autoRefreshTimer = Timer.periodic(const Duration(seconds: 3), (_) async {
-      if (!mounted || !_isSharing) return;
-      try {
-        final pos = await Geolocator.getCurrentPosition(
-          locationSettings: const LocationSettings(
-            accuracy: LocationAccuracy.high,
-          ),
-        );
-        // Don't await here — fire-and-forget to avoid UI lag
-        _updateLocationLocallyAndOnServer(pos);
-      } catch (e) {
-        debugPrint('Auto-refresh location error: $e');
+  void _onLocationServiceChanged() {
+    if (!mounted) return;
+    final location = _locationService?.studentLocations[widget.bus.busNumber];
+    final sharing = _locationService?.isStudentLocationSharing == true &&
+        _locationService?.sharingBusId == widget.bus.id;
+    setState(() {
+      _isSharing = sharing;
+      if (location != null) {
+        _currentPos = LatLng(location.latitude, location.longitude);
+        _speed = location.speed;
+        _accuracy = location.accuracy;
+        if (_lastDisplayedLocationTime != location.timestamp) {
+          _lastDisplayedLocationTime = location.timestamp;
+          _updateCount++;
+        }
+        _statusMessage = _locationService?.sharingError ??
+            'Location updated • $_updateCount updates';
+      } else if (!sharing && _locationService?.sharingError != null) {
+        _currentPos = null;
+        _statusMessage = _locationService!.sharingError!;
+      } else if (!sharing) {
+        _currentPos = null;
       }
     });
-  }
-
-  Future<void> _setupLocationWebSocket() async {
-    final token = await ApiService.getToken();
-    if (token == null) return;
-
-    final uri = Uri.parse(
-        '${AppConfig.wsUrl}/api/ws/location/${widget.bus.id}?token=$token');
-    _locationChannel = WebSocketChannel.connect(uri);
-  }
-
-  void _updateLocationLocallyAndOnServer(Position pos) {
-    try {
-      final authService = context.read<AuthService>();
-      final user = authService.currentUser;
-      final locService = context.read<LocationService>();
-      if (user == null) return;
-
-      final busLocation = BusLocation(
-        busNumber: widget.bus.busNumber,
-        latitude: pos.latitude,
-        longitude: pos.longitude,
-        speed: pos.speed * 3.6,
-        timestamp: DateTime.now(),
-        userType: UserRole.student,
-        isSharedByStudent: true,
-      );
-
-      if (mounted) {
-        setState(() {
-          _currentPos = LatLng(pos.latitude, pos.longitude);
-          _updateCount++;
-          _accuracy = pos.accuracy;
-          _speed = pos.speed * 3.6;
-          _statusMessage = 'Location updated • $_updateCount updates';
-        });
-      }
-
-      locService.updateLocation(busLocation);
-
-      if (_locationChannel != null) {
-        _locationChannel!.sink.add(json.encode({
-          "type": "LOCATION_UPDATE",
-          "bus_id": widget.bus.id,
-          "latitude": pos.latitude,
-          "longitude": pos.longitude,
-          "speed": pos.speed * 3.6,
-          "accuracy": pos.accuracy,
-          "role": "student",
-          "timestamp": DateTime.now().millisecondsSinceEpoch / 1000,
-        }));
-      }
-
-      // Fire-and-forget HTTP: don't block UI on network
-      try {
-        ApiService.postPublicLocation(
-          widget.bus.id,
-          pos.latitude,
-          pos.longitude,
-          true,
-          speed: pos.speed * 3.6,
-        );
-      } catch (e) {
-        debugPrint('Error posting public location: $e');
-      }
-
-      if (mounted) {
-        _mapController.move(LatLng(pos.latitude, pos.longitude), 16);
-      }
-    } catch (e) {
-      debugPrint('Error in _updateLocationLocallyAndOnServer: $e');
+    if (location != null) {
+      _mapController.move(LatLng(location.latitude, location.longitude), 16);
     }
   }
 
-  /// Stop sharing clears location from ALL sources!
   Future<void> _stopSharing() async {
-    _positionSub?.cancel();
-    _positionSub = null;
-    _autoRefreshTimer?.cancel();
-
-    if (_locationChannel != null) {
-      try {
-        _locationChannel!.sink.add(json.encode({
-          "type": "STOP_SHARING",
-          "bus_id": widget.bus.id,
-          "role": "student",
-        }));
-      } catch (_) {}
-      _locationChannel!.sink.close();
-      _locationChannel = null;
-    }
-
-    context.read<LocationService>().removeLocation(widget.bus.busNumber);
-    ApiService.clearPublicLocation(widget.bus.id);
+    final cleared = await _locationService!.stopStudentLocationSharing();
 
     if (mounted) {
       setState(() {
         _isSharing = false;
-        _statusMessage = 'Sharing stopped';
+        _statusMessage = cleared
+            ? 'Sharing stopped'
+            : 'Sharing stopped on this phone; server cleanup failed.';
       });
-      context.pop();
+      if (!cleared) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content:
+                Text('Sharing stopped, but the server could not be notified.'),
+          ),
+        );
+      }
     }
   }
 
   void _setStatus(String message, {bool isError = false}) {
     if (mounted) {
-      setState(() => _statusMessage = message);
+      setState(() {
+        _statusMessage = message;
+        if (isError) _isSharing = false;
+      });
     }
   }
 
   @override
   Widget build(BuildContext context) {
     return AppPopScope(
-      canPop: !_isSharing,
-      onPopInvokedWithResult: (didPop, result) async {
-        if (!didPop && _isSharing) await _stopSharing();
-      },
+      canPop: true,
+      onPopInvokedWithResult: (didPop, result) async {},
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Share Your Location'),
@@ -431,11 +349,7 @@ class _StudentShareLocationScreenState
     if (_isManualRefreshing) return;
     setState(() => _isManualRefreshing = true);
     try {
-      Position pos = await Geolocator.getCurrentPosition(
-        locationSettings:
-            const LocationSettings(accuracy: LocationAccuracy.high),
-      );
-      _updateLocationLocallyAndOnServer(pos);
+      await _locationService!.refreshStudentLocation();
       _setStatus('Location refreshed');
     } catch (e) {
       _setStatus('Refresh failed: $e', isError: true);

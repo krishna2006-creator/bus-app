@@ -14,14 +14,18 @@
 - Admin controls for buses, routes, users, and announcements
 
 ## Backend stack
-- FastAPI
-- SQLAlchemy
-- SQLite for local development, PostgreSQL for production
+- Rust with Axum and SQLx
+- PostgreSQL for local development and production
 - WebSockets for real-time location updates
-- Firebase Cloud Messaging for push notifications in production
+- PostgreSQL schema migrations in `../migrations/`
+
+The Rust crate lives at the repository root. Start locally with `cargo run` after
+copying `.env.example` to `.env` and configuring a PostgreSQL `DATABASE_URL` and
+a `SECRET_KEY` of at least 32 characters. Docker Compose builds the Rust service
+from the root `Dockerfile`.
 
 ## Next steps
-1. Connect a real PostgreSQL database.
-2. Add Firebase Cloud Messaging token registration.
-3. Deploy the backend behind HTTPS.
-4. Test driver-to-student live tracking on real devices.
+1. Connect announcement, document, and request workflows to Firebase push delivery.
+2. Move WebSocket event delivery to shared infrastructure before running multiple instances.
+3. Deploy the Rust service behind HTTPS and configure its PostgreSQL, Firebase, and upload volumes.
+4. Run end-to-end driver-to-student tracking tests on real devices.

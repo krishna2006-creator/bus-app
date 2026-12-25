@@ -8,7 +8,7 @@ class ApiService {
   // Backend URL - dynamically loaded from AppConfig
   static String get baseUrl => AppConfig.baseUrl;
 
-  static Future<void> postPublicLocation(
+  static Future<bool> postPublicLocation(
     int busId,
     double latitude,
     double longitude,
@@ -30,15 +30,19 @@ class ApiService {
       );
       if (response.statusCode == 200) {
         debugPrint('Location posted successfully');
+        return true;
       } else {
-        debugPrint('Failed to post public location: ${response.statusCode} - ${response.body}');
+        debugPrint(
+            'Failed to post public location: ${response.statusCode} - ${response.body}');
+        return false;
       }
     } catch (e) {
       debugPrint('Exception while posting public location: $e');
+      return false;
     }
   }
 
-  static Future<void> clearPublicLocation(int busId) async {
+  static Future<bool> clearPublicLocation(int busId) async {
     final url = Uri.parse('$baseUrl/buses/public-location/$busId');
     try {
       final response = await http.delete(
@@ -47,11 +51,14 @@ class ApiService {
       );
       if (response.statusCode == 200) {
         debugPrint('Location cleared successfully');
+        return true;
       } else {
         debugPrint('Failed to clear location: ${response.statusCode}');
+        return false;
       }
     } catch (e) {
       debugPrint('Exception while clearing location: $e');
+      return false;
     }
   }
 
@@ -189,7 +196,8 @@ class ApiService {
         return true;
       }
 
-      debugPrint('Primary boarding stop update failed: ${response.statusCode} ${response.body}');
+      debugPrint(
+          'Primary boarding stop update failed: ${response.statusCode} ${response.body}');
       if (response.statusCode == 404 || response.statusCode == 405) {
         final fallbackResponse =
             await http.put(fallbackUrl, headers: await getHeaders());
@@ -198,7 +206,8 @@ class ApiService {
           debugPrint('Fallback boarding stop update succeeded');
           return true;
         }
-        debugPrint('Fallback boarding stop update failed: ${fallbackResponse.statusCode} ${fallbackResponse.body}');
+        debugPrint(
+            'Fallback boarding stop update failed: ${fallbackResponse.statusCode} ${fallbackResponse.body}');
       }
       return false;
     } catch (e) {
@@ -209,7 +218,8 @@ class ApiService {
 
   // ==================== NEW: ANY LOCATION BOARDING POINT ====================
   // NOTE: baseUrl already ends with /api, so paths here must NOT start with /api
-  static Future<bool> setBoardingPointByCoordinates(double lat, double lng) async {
+  static Future<bool> setBoardingPointByCoordinates(
+      double lat, double lng) async {
     final url = Uri.parse('$baseUrl/boarding_point_coords');
     try {
       final response = await http.post(
@@ -240,7 +250,9 @@ class ApiService {
     final url = Uri.parse('$baseUrl/announcements/$announcementId/dismiss');
     try {
       final response = await http.delete(url, headers: await getHeaders());
-      return response.statusCode == 200 || response.statusCode == 201 || response.statusCode == 204;
+      return response.statusCode == 200 ||
+          response.statusCode == 201 ||
+          response.statusCode == 204;
     } catch (e) {
       debugPrint('Exception while dismissing announcement: $e');
       return false;
@@ -251,7 +263,9 @@ class ApiService {
     final url = Uri.parse('$baseUrl/documents/$documentId/dismiss');
     try {
       final response = await http.delete(url, headers: await getHeaders());
-      return response.statusCode == 200 || response.statusCode == 201 || response.statusCode == 204;
+      return response.statusCode == 200 ||
+          response.statusCode == 201 ||
+          response.statusCode == 204;
     } catch (e) {
       debugPrint('Exception while dismissing document: $e');
       return false;

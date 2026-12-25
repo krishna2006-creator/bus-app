@@ -1,0 +1,12 @@
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+target
+build
+.dart_tool
+node_modules
+bus_tracking_backend/uploads
+**/__pycache__
+**/*.pyc

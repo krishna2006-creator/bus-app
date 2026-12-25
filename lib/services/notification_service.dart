@@ -26,7 +26,9 @@ class NotificationService extends ChangeNotifier {
   static const _badgeCountKey = 'badge_count';
   List<AppNotification> _notifications = [];
   int _badgeCount = 0;
+  String? _currentUserId;
   WebSocketChannel? _channel;
+  StreamSubscription<String>? _tokenRefreshSubscription;
   final StreamController<Map<String, dynamic>> _messageController =
       StreamController<Map<String, dynamic>>.broadcast();
 
@@ -36,6 +38,7 @@ class NotificationService extends ChangeNotifier {
   int get badgeCount => _badgeCount;
 
   Future<void> initialize(String? userId, String? authToken) async {
+    _currentUserId = userId;
     try {
       await _initLocalNotifications();
     } catch (e) {
@@ -46,12 +49,6 @@ class NotificationService extends ChangeNotifier {
       await requestPermissions();
     } catch (e) {
       debugPrint('Failed to request notification permissions: $e');
-    }
-
-    try {
-      await _initializeFirebaseMessaging();
-    } catch (e) {
-      debugPrint('Failed to initialize FCM: $e');
     }
 
     final prefs = await SharedPreferences.getInstance();
@@ -71,6 +68,12 @@ class NotificationService extends ChangeNotifier {
     _badgeCount = prefs.getInt(_badgeCountKey) ?? 0;
     await _updateAppBadge();
 
+    try {
+      await _initializeFirebaseMessaging();
+    } catch (e) {
+      debugPrint('Failed to initialize FCM: $e');
+    }
+
     if (userId != null && authToken != null) {
       _connectNotificationWebSocket(userId, authToken);
     }
@@ -88,7 +91,8 @@ class NotificationService extends ChangeNotifier {
       );
 
       final androidImplementation = FlutterLocalNotificationsPlugin()
-          .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+          .resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin>();
       if (androidImplementation != null) {
         await androidImplementation.createNotificationChannel(androidChannel);
       }
@@ -106,13 +110,15 @@ class NotificationService extends ChangeNotifier {
       FirebaseMessaging.onMessage.listen(_handleForegroundMessage);
 
       // Handle background/terminated messages
-      FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
+      FirebaseMessaging.onBackgroundMessage(
+          _firebaseMessagingBackgroundHandler);
 
       // Handle notification tap when app is in background/terminated
       FirebaseMessaging.onMessageOpenedApp.listen(_handleNotificationTap);
 
       // Check if app was opened from a terminated state via notification
-      final initialMessage = await FirebaseMessaging.instance.getInitialMessage();
+      final initialMessage =
+          await FirebaseMessaging.instance.getInitialMessage();
       if (initialMessage != null) {
         _handleNotificationTap(initialMessage);
       }
@@ -121,6 +127,10 @@ class NotificationService extends ChangeNotifier {
       if (fcmToken != null) {
         await _sendTokenToBackend(fcmToken);
       }
+      _tokenRefreshSubscription ??=
+          FirebaseMessaging.instance.onTokenRefresh.listen((token) {
+        _sendTokenToBackend(token);
+      });
     } catch (e) {
       debugPrint('Error initializing Firebase Messaging: $e');
     }
@@ -131,8 +141,29 @@ class NotificationService extends ChangeNotifier {
     final notificationType = data['notificationType'] ?? data['category'];
     final targetScreen = data['targetScreen'];
     final entityId = data['entityId'];
-    
-    debugPrint('Notification tapped: type=$notificationType, screen=$targetScreen, entityId=$entityId');
+    final title = message.notification?.title ?? data['title'];
+    final body = message.notification?.body ?? data['body'];
+
+    if (title != null && body != null) {
+      await addNotification(
+        AppNotification(
+          id: data['eventId']?.toString() ??
+              message.messageId ??
+              DateTime.now().millisecondsSinceEpoch.toString(),
+          userId: _currentUserId ?? '',
+          title: title,
+          message: body,
+          category: notificationType,
+          notificationType: notificationType,
+          targetScreen: targetScreen,
+          entityId: entityId,
+          payload: Map<String, dynamic>.from(data),
+        ),
+      );
+    }
+
+    debugPrint(
+        'Notification tapped: type=$notificationType, screen=$targetScreen, entityId=$entityId');
 
     await _queueNavigation({
       'messageId': message.messageId,
@@ -154,15 +185,16 @@ class NotificationService extends ChangeNotifier {
 
   void _handleForegroundMessage(RemoteMessage message) async {
     final data = message.data;
-    final notificationType = data['notificationType'] ?? data['category'] ?? 'general';
+    final notificationType =
+        data['notificationType'] ?? data['category'] ?? 'general';
     final targetScreen = data['targetScreen'];
     final entityId = data['entityId'];
-    
+
     final notification = AppNotification(
       id: data['eventId']?.toString() ??
           message.messageId ??
           DateTime.now().millisecondsSinceEpoch.toString(),
-      userId: '',
+      userId: _currentUserId ?? '',
       title: message.notification?.title ?? 'Notification',
       message: message.notification?.body ?? '',
       category: notificationType,
@@ -190,8 +222,7 @@ class NotificationService extends ChangeNotifier {
 
   /// Resolves notification destinations to routes that are safe to open
   /// without route arguments (in particular, /track-bus-maps needs a Bus).
-  static String resolveTargetPath(
-      Map<String, dynamic> data, UserRole? role) {
+  static String resolveTargetPath(Map<String, dynamic> data, UserRole? role) {
     final type = (data['notificationType'] ?? data['category'] ?? '')
         .toString()
         .toLowerCase();
@@ -262,7 +293,7 @@ class NotificationService extends ChangeNotifier {
       iOS: iosInit,
     );
 
-    _localNotifications.initialize(
+    await _localNotifications.initialize(
       settings: initSettings,
       onDidReceiveNotificationResponse: (details) {
         // Handle local notification tap
@@ -391,6 +422,7 @@ class NotificationService extends ChangeNotifier {
 
   Future<void> reconnectAfterLogin(String userId) async {
     try {
+      _currentUserId = userId;
       _channel?.sink.close();
       await Future.delayed(const Duration(milliseconds: 500));
       final token = await ApiService.getToken();
@@ -405,8 +437,12 @@ class NotificationService extends ChangeNotifier {
   Future<void> addNotification(AppNotification n) async {
     final now = DateTime.now();
     final eventId = n.payload?['eventId']?.toString();
+    if (_notifications.any((item) => item.id == n.id)) {
+      return;
+    }
     if (eventId != null &&
-        _notifications.any((item) => item.payload?['eventId']?.toString() == eventId)) {
+        _notifications
+            .any((item) => item.payload?['eventId']?.toString() == eventId)) {
       debugPrint('Duplicate event notification suppressed');
       return;
     }
@@ -433,8 +469,8 @@ class NotificationService extends ChangeNotifier {
 
     if (!kIsWeb) {
       try {
-        final notifId = int.tryParse(n.id.toString()) ??
-            (DateTime.now().millisecondsSinceEpoch ~/ 1000);
+        final notifId =
+            int.tryParse(n.id.toString()) ?? (n.id.hashCode & 0x7fffffff);
 
         await _localNotifications.show(
           id: notifId,
@@ -487,25 +523,6 @@ class NotificationService extends ChangeNotifier {
     } catch (e) {
       debugPrint('Error sending backend broadcast notification: $e');
     }
-
-    final ts = DateTime.now();
-    for (final u in allUsers) {
-      final n = AppNotification(
-        id: 'broadcast_${u.id}_${ts.millisecondsSinceEpoch}',
-        userId: u.id,
-        title: title,
-        message: message,
-        category: 'announcement',
-        notificationType: 'announcement',
-        targetScreen: '/student/announcements',
-        createdAt: ts,
-        soundEnabled: true,
-      );
-      _notifications.insert(0, n);
-      await addNotification(n);
-    }
-    await _save();
-    notifyListeners();
   }
 
   Future<void> markRead(String id) async {
@@ -570,12 +587,9 @@ class NotificationService extends ChangeNotifier {
           createdAt: ts,
           soundEnabled: true,
         );
-        _notifications.insert(0, n);
         await addNotification(n);
       }
     }
-    await _save();
-    notifyListeners();
   }
 
   Future<void> notifyBusArriving(
@@ -592,9 +606,6 @@ class NotificationService extends ChangeNotifier {
       createdAt: DateTime.now(),
       soundEnabled: true,
     );
-    _notifications.insert(0, notification);
-    await _save();
-    notifyListeners();
     await addNotification(notification);
   }
 
@@ -612,9 +623,6 @@ class NotificationService extends ChangeNotifier {
       createdAt: DateTime.now(),
       soundEnabled: true,
     );
-    _notifications.insert(0, notification);
-    await _save();
-    notifyListeners();
     await addNotification(notification);
   }
 
@@ -631,9 +639,6 @@ class NotificationService extends ChangeNotifier {
       createdAt: DateTime.now(),
       soundEnabled: true,
     );
-    _notifications.insert(0, notification);
-    await _save();
-    notifyListeners();
     await addNotification(notification);
   }
 
@@ -642,7 +647,8 @@ class NotificationService extends ChangeNotifier {
     // CRITICAL FIX: Do NOT send notifications for distance updates
     // Distance updates should only be shown in the tracking UI, not as notifications
     // Notifications should only be sent for significant events (arriving, arrived, departed)
-    debugPrint('Distance update suppressed (no notification sent): $busNumber is ${distanceKm.toStringAsFixed(1)} km away');
+    debugPrint(
+        'Distance update suppressed (no notification sent): $busNumber is ${distanceKm.toStringAsFixed(1)} km away');
   }
 
   Future<void> _save() async {
@@ -653,6 +659,7 @@ class NotificationService extends ChangeNotifier {
 
   @override
   void dispose() {
+    _tokenRefreshSubscription?.cancel();
     _messageController.close();
     _channel?.sink.close();
     super.dispose();

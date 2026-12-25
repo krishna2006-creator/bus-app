@@ -1,4 +1,5 @@
 # Flutter and Dart
+target/
 .dart_tool/
 .flutter-plugins
 .flutter-plugins-dependencies

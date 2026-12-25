@@ -1,15 +1,24 @@
-FROM python:3.11-slim
+FROM rust:1-bookworm AS builder
 
 WORKDIR /app
+COPY Cargo.toml Cargo.lock ./
+COPY src ./src
+COPY migrations ./migrations
+RUN cargo build --release
 
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+FROM debian:bookworm-slim
 
-COPY bus_tracking_backend/requirements.txt ./requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt
+WORKDIR /app
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /app/uploads
 
-COPY bus_tracking_backend ./bus_tracking_backend
-WORKDIR /app/bus_tracking_backend
+COPY --from=builder /app/target/release/bus-tracking-backend /usr/local/bin/bus-tracking-backend
+
+ENV HOST=0.0.0.0 \
+    PORT=8000 \
+    UPLOADS_DIR=/app/uploads
 
 EXPOSE 8000
-CMD ["python", "-m", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["bus-tracking-backend"]

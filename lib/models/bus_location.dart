@@ -6,6 +6,7 @@ class BusLocation {
   final double latitude;
   final double longitude;
   final double speed;
+  final double accuracy;
   final DateTime timestamp;
   final UserRole userType;
   final String userName;
@@ -18,6 +19,7 @@ class BusLocation {
     required this.speed,
     required this.timestamp,
     required this.userType,
+    this.accuracy = 0,
     this.userName = 'Unknown',
     this.isSharedByStudent = false,
   }) {
@@ -48,6 +50,7 @@ class BusLocation {
       latitude: (json['latitude'] as num).toDouble(),
       longitude: (json['longitude'] as num).toDouble(),
       speed: (json['speed'] as num?)?.toDouble() ?? 0.0,
+      accuracy: (json['accuracy'] as num?)?.toDouble() ?? 0.0,
       timestamp: DateTime.parse(json['timestamp'] as String),
       userType: UserRole.values.byName(json['userType'] as String),
       userName: json['userName'] as String? ?? 'Unknown',
@@ -60,6 +63,7 @@ class BusLocation {
         'latitude': latitude,
         'longitude': longitude,
         'speed': speed,
+        'accuracy': accuracy,
         'timestamp': timestamp.toIso8601String(),
         'userType': userType.name,
         'userName': userName,

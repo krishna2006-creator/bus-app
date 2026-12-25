@@ -309,19 +309,11 @@ class _StopPredictionScreenV2State extends State<StopPredictionScreenV2> {
                         'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                     userAgentPackageName: 'com.busapp.victory',
                   ),
-                  // Road line: bus -> boarding point -> college (admin-style)
-                  if (provider.liveBusLocation != null &&
-                      provider.selectedStop != null)
+                  if ((prediction?.routePoints.length ?? 0) > 1)
                     PolylineLayer(
                       polylines: [
                         Polyline(
-                          points: [
-                            LatLng(provider.liveBusLocation!.latitude,
-                                provider.liveBusLocation!.longitude),
-                            provider.selectedStop!.location,
-                            const LatLng(AppConfig.collegeLatitude,
-                                AppConfig.collegeLongitude),
-                          ],
+                          points: prediction!.routePoints,
                           color: Colors.blue,
                           strokeWidth: 4,
                         ),
