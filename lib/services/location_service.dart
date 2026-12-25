@@ -25,6 +25,8 @@ class LocationService extends ChangeNotifier {
   int? _sharingBusId;
   String? _sharingBusNumber;
   String? _sharingError;
+  bool _isFetchingLatestLocations = false;
+  bool _initialAndroidUploadPending = false;
 
   Map<String, BusLocation> get driverLocations => _driverLocations;
   Map<String, BusLocation> get studentLocations => _studentLocations;
@@ -113,6 +115,11 @@ class LocationService extends ChangeNotifier {
     await fetchAllLatestLocations();
     await _restoreStudentLocationSharing();
 
+    _syncTimer?.cancel();
+    _syncTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      unawaited(fetchAllLatestLocations());
+    });
+
     _cleanupTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       final now = DateTime.now();
       bool changed = false;
@@ -135,6 +142,8 @@ class LocationService extends ChangeNotifier {
   }
 
   Future<void> fetchAllLatestLocations() async {
+    if (_isFetchingLatestLocations) return;
+    _isFetchingLatestLocations = true;
     try {
       final response = await http.get(
         Uri.parse('${ApiService.baseUrl}/tracking/locations/active'),
@@ -174,6 +183,8 @@ class LocationService extends ChangeNotifier {
       }
     } catch (e) {
       debugPrint('Error fetching latest locations: $e');
+    } finally {
+      _isFetchingLatestLocations = false;
     }
   }
 
@@ -212,6 +223,8 @@ class LocationService extends ChangeNotifier {
     _sharingBusId = busId;
     _sharingBusNumber = busNumber;
     _sharingError = null;
+    _initialAndroidUploadPending =
+        defaultTargetPlatform == TargetPlatform.android && !kIsWeb;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_sharingBusIdKey, busId);
     await prefs.setString(_sharingBusNumberKey, busNumber);
@@ -220,6 +233,7 @@ class LocationService extends ChangeNotifier {
       if (token == null) {
         _sharingBusId = null;
         _sharingBusNumber = null;
+        _initialAndroidUploadPending = false;
         await prefs.remove(_sharingBusIdKey);
         await prefs.remove(_sharingBusNumberKey);
         throw StateError('Sign in again before sharing your location.');
@@ -367,16 +381,18 @@ class LocationService extends ChangeNotifier {
       await _saveLocations();
       notifyListeners();
 
-      final uploaded =
-          defaultTargetPlatform == TargetPlatform.android && !kIsWeb
-              ? true
-              : await ApiService.postPublicLocation(
-                  busId,
-                  position.latitude,
-                  position.longitude,
-                  true,
-                  speed: position.speed * 3.6,
-                );
+      final uploaded = defaultTargetPlatform == TargetPlatform.android &&
+              !kIsWeb &&
+              !_initialAndroidUploadPending
+          ? true
+          : await ApiService.postPublicLocation(
+              busId,
+              position.latitude,
+              position.longitude,
+              true,
+              speed: position.speed * 3.6,
+            );
+      if (uploaded) _initialAndroidUploadPending = false;
       _sharingError =
           uploaded ? null : 'Location is on, but the server update failed.';
       notifyListeners();
