@@ -5,6 +5,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0002_student_location_upsert.sql"),
     include_str!("../../../migrations/0003_student_location_bus.sql"),
     include_str!("../../../migrations/0004_bus_driver_name.sql"),
+    include_str!("../../../migrations/0005_seed_default_buses.sql"),
 ];
 
 pub(super) async fn migrate(pool: &PgPool) -> Result<(), sqlx::Error> {

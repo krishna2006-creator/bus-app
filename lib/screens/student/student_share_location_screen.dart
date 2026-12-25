@@ -27,6 +27,7 @@ class _StudentShareLocationScreenState
   final MapController _mapController = MapController();
 
   LatLng? _currentPos;
+  bool _mapReady = false;
   bool _isSharing = false;
   bool _isManualRefreshing = false;
   int _updateCount = 0;
@@ -121,12 +122,14 @@ class _StudentShareLocationScreenState
             'Location updated • $_updateCount updates';
       } else if (!sharing && _locationService?.sharingError != null) {
         _currentPos = null;
+        _mapReady = false;
         _statusMessage = _locationService!.sharingError!;
       } else if (!sharing) {
         _currentPos = null;
+        _mapReady = false;
       }
     });
-    if (location != null) {
+    if (location != null && _mapReady) {
       _mapController.move(LatLng(location.latitude, location.longitude), 16);
     }
   }
@@ -256,6 +259,13 @@ class _StudentShareLocationScreenState
                       options: MapOptions(
                         initialCenter: _currentPos!,
                         initialZoom: 16,
+                        onMapReady: () {
+                          _mapReady = true;
+                          final currentPos = _currentPos;
+                          if (currentPos != null) {
+                            _mapController.move(currentPos, 16);
+                          }
+                        },
                       ),
                       children: [
                         TileLayer(
@@ -350,7 +360,7 @@ class _StudentShareLocationScreenState
     setState(() => _isManualRefreshing = true);
     try {
       await _locationService!.refreshStudentLocation();
-      _setStatus('Location refreshed');
+      _setStatus(_locationService!.sharingError ?? 'Location refreshed');
     } catch (e) {
       _setStatus('Refresh failed: $e', isError: true);
     } finally {

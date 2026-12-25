@@ -48,7 +48,7 @@ class BusService extends ChangeNotifier {
   Future<void> _fetchFromBackend() async {
     try {
       final data = await ApiService.get('/buses');
-      if (data is List) {
+      if (data is List && data.isNotEmpty) {
         _buses =
             data.map((b) => Bus.fromJson(b as Map<String, dynamic>)).toList();
         _backendBusListLoaded = true;

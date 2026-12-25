@@ -20,6 +20,7 @@ class LocationService extends ChangeNotifier {
   Map<String, BusLocation> _studentLocations = {};
   Timer? _cleanupTimer;
   Timer? _syncTimer;
+  Timer? _sharingRefreshTimer;
   StreamSubscription? _websocketSubscription;
   StreamSubscription<Position>? _sharingSubscription;
   int? _sharingBusId;
@@ -314,12 +315,28 @@ class LocationService extends ChangeNotifier {
       }
       Error.throwWithStackTrace(error, stackTrace);
     }
+    _sharingRefreshTimer?.cancel();
+    _sharingRefreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      unawaited(_refreshStudentLocationSafely());
+    });
     notifyListeners();
+  }
+
+  Future<void> _refreshStudentLocationSafely() async {
+    try {
+      await refreshStudentLocation();
+    } catch (error) {
+      _sharingError = 'Location refresh failed: $error';
+      debugPrint(_sharingError);
+      notifyListeners();
+    }
   }
 
   Future<bool> stopStudentLocationSharing() async {
     final busId = _sharingBusId;
     final busNumber = _sharingBusNumber;
+    _sharingRefreshTimer?.cancel();
+    _sharingRefreshTimer = null;
     await _sharingSubscription?.cancel();
     _sharingSubscription = null;
     if (defaultTargetPlatform == TargetPlatform.android && !kIsWeb) {
@@ -357,14 +374,18 @@ class LocationService extends ChangeNotifier {
         accuracy: LocationAccuracy.high,
       ),
     );
-    await _onSharedPosition(position, busId, busNumber);
+    await _onSharedPosition(position, busId, busNumber, forceUpload: true);
+    if (_sharingError != null) {
+      throw StateError(_sharingError!);
+    }
   }
 
   Future<void> _onSharedPosition(
     Position position,
     int busId,
-    String busNumber,
-  ) async {
+    String busNumber, {
+    bool forceUpload = false,
+  }) async {
     if (_sharingBusId != busId) return;
     try {
       final location = BusLocation(
@@ -383,7 +404,8 @@ class LocationService extends ChangeNotifier {
 
       final uploaded = defaultTargetPlatform == TargetPlatform.android &&
               !kIsWeb &&
-              !_initialAndroidUploadPending
+              !_initialAndroidUploadPending &&
+              !forceUpload
           ? true
           : await ApiService.postPublicLocation(
               busId,
@@ -503,6 +525,7 @@ class LocationService extends ChangeNotifier {
     _websocketSubscription?.cancel();
     _cleanupTimer?.cancel();
     _syncTimer?.cancel();
+    _sharingRefreshTimer?.cancel();
     super.dispose();
   }
 }
