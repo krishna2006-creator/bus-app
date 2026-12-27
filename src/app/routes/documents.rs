@@ -178,7 +178,7 @@ pub(super) async fn delete_document(
     Path(id): Path<i64>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    require_role(&current_user(&headers, &state).await?, &["admin", "staff"])?;
+    require_role(&current_user(&headers, &state).await?, &["admin"])?;
     let row = sqlx::query("DELETE FROM documents WHERE id=$1 RETURNING file_path")
         .bind(id)
         .fetch_optional(&state.db)

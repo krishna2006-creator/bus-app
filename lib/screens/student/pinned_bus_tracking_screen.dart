@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -6,6 +8,7 @@ import 'package:agni_college_bus_tracker/models/bus_location.dart';
 import 'package:agni_college_bus_tracker/models/user.dart';
 import 'package:agni_college_bus_tracker/config/app_config.dart';
 import 'package:agni_college_bus_tracker/services/api_service.dart';
+import 'package:agni_college_bus_tracker/widgets/animated_bus_marker_layer.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 import 'dart:convert' as json;
 
@@ -58,6 +61,7 @@ class _PinnedBusTrackingScreenState extends State<PinnedBusTrackingScreen> {
 
     // Connect to each pinned bus WebSocket room
     for (final bus in widget.pinnedBuses) {
+      unawaited(_loadLatestLocation(bus));
       try {
         final wsUrl =
             '${AppConfig.wsUrl}/api/ws/location/${bus.id}?token=${await ApiService.getToken() ?? ''}';
@@ -69,7 +73,7 @@ class _PinnedBusTrackingScreenState extends State<PinnedBusTrackingScreen> {
           (message) {
             try {
               final data = json.jsonDecode(message);
-              final type = data['type'];
+              final type = data['type']?.toString().toUpperCase();
               final locData = data['payload'] ?? data['data'] ?? data;
 
               if (type == 'LOCATION_UPDATE' || type == 'LAST_KNOWN_LOCATION') {
@@ -114,6 +118,34 @@ class _PinnedBusTrackingScreenState extends State<PinnedBusTrackingScreen> {
     setState(() => _isConnected = true);
   }
 
+  Future<void> _loadLatestLocation(Bus bus) async {
+    final data = await ApiService.getBusLocation(bus.id);
+    if (!mounted || data == null) return;
+
+    final latitude = (data['latitude'] as num?)?.toDouble();
+    final longitude = (data['longitude'] as num?)?.toDouble();
+    if (latitude == null || longitude == null) return;
+
+    final location = BusLocation(
+      busNumber: bus.busNumber,
+      latitude: latitude,
+      longitude: longitude,
+      speed: (data['speed'] as num?)?.toDouble() ?? 0,
+      timestamp: DateTime.tryParse(data['timestamp']?.toString() ?? '') ??
+          DateTime.now(),
+      userType:
+          data['entity_type'] == 'student' ? UserRole.student : UserRole.driver,
+      isSharedByStudent: data['entity_type'] == 'student',
+    );
+
+    setState(() {
+      _busLocations[bus.id] = location;
+      _updateCounts[bus.id] = (_updateCounts[bus.id] ?? 0) + 1;
+      _selectedBusId ??= bus.id;
+    });
+    _focusOnBus(bus.id);
+  }
+
   void _focusOnBus(int busId) {
     final location = _busLocations[busId];
     if (location != null) {
@@ -147,60 +179,27 @@ class _PinnedBusTrackingScreenState extends State<PinnedBusTrackingScreen> {
       ),
     );
 
-    // Pinned bus markers
-    for (final entry in _busLocations.entries) {
-      final busId = entry.key;
-      final location = entry.value;
-
-      if (location != null) {
-        final isSelected = _selectedBusId == busId;
-
-        markers.add(
-          Marker(
-            width: 80,
-            height: 80,
-            point: LatLng(location.latitude, location.longitude),
-            child: GestureDetector(
-              onTap: () {
-                setState(() {
-                  _selectedBusId = busId;
-                });
-                _focusOnBus(busId);
-              },
-              child: Tooltip(
-                message: 'Bus ${location.busNumber}',
-                child: Container(
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: isSelected ? Colors.orange : Colors.blue,
-                    border: Border.all(
-                      color: Colors.white,
-                      width: isSelected ? 3 : 2,
-                    ),
-                    boxShadow: isSelected
-                        ? [
-                            BoxShadow(
-                              color: Colors.orange.withValues(alpha: 0.5),
-                              blurRadius: 8,
-                              spreadRadius: 2,
-                            )
-                          ]
-                        : [],
-                  ),
-                  child: Icon(
-                    Icons.directions_bus,
-                    color: Colors.white,
-                    size: isSelected ? 36 : 32,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-      }
-    }
-
     return markers;
+  }
+
+  List<BusMarkerPosition> _buildBusMarkers() {
+    return _busLocations.entries
+        .where((entry) => entry.value != null)
+        .map((entry) {
+      final busId = entry.key;
+      final location = entry.value!;
+      final isSelected = _selectedBusId == busId;
+      return BusMarkerPosition(
+        id: 'bus:$busId',
+        point: LatLng(location.latitude, location.longitude),
+        tooltip: 'Bus ${location.busNumber}',
+        color: isSelected ? Colors.orange : Colors.blue,
+        onTap: () {
+          setState(() => _selectedBusId = busId);
+          _focusOnBus(busId);
+        },
+      );
+    }).toList(growable: false);
   }
 
   @override
@@ -253,6 +252,7 @@ class _PinnedBusTrackingScreenState extends State<PinnedBusTrackingScreen> {
               MarkerLayer(
                 markers: _buildMarkers(),
               ),
+              AnimatedBusMarkerLayer(positions: _buildBusMarkers()),
             ],
           ),
 

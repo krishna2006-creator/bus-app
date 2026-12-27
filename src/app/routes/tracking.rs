@@ -152,6 +152,7 @@ fn location_json(row: &sqlx::postgres::PgRow) -> Value {
         "id":row.try_get::<i64,_>("id").unwrap_or_default(),
         "entity_id":row.try_get::<String,_>("entity_id").unwrap_or_default(),
         "entity_type":row.try_get::<String,_>("entity_type").unwrap_or_default(),
+        "bus_number":row.try_get::<Option<String>,_>("bus_number").unwrap_or(None),
         "latitude":row.try_get::<f64,_>("latitude").unwrap_or_default(),
         "longitude":row.try_get::<f64,_>("longitude").unwrap_or_default(),
         "speed":row.try_get::<Option<f64>,_>("speed").unwrap_or(None).unwrap_or(0.0),
@@ -181,15 +182,18 @@ pub(super) async fn active_locations(
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
     let user = current_user(&headers, &state).await?;
-    let query = if role(&user) == "student" {
-        "SELECT DISTINCT ON (l.entity_id) l.id,l.entity_id,l.entity_type,l.latitude,l.longitude,l.speed,l.bearing,CAST(l.timestamp AS TEXT) AS timestamp,l.accuracy FROM live_locations l JOIN buses b ON b.id::TEXT=l.entity_id WHERE l.timestamp>=CURRENT_TIMESTAMP-INTERVAL '10 minutes' AND l.entity_type='bus' AND b.location_sharing_active=TRUE ORDER BY l.entity_id,l.timestamp DESC,l.id DESC"
+    let rows = if role(&user) == "student" {
+        sqlx::query("SELECT DISTINCT ON (COALESCE(sb.bus_number,b.bus_number,l.entity_id)) l.id,l.entity_id,l.entity_type,l.latitude,l.longitude,l.speed,l.bearing,CAST(l.timestamp AS TEXT) AS timestamp,l.accuracy,COALESCE(sb.bus_number,b.bus_number,l.entity_id) AS bus_number FROM live_locations l LEFT JOIN buses b ON l.entity_type='bus' AND b.id::TEXT=l.entity_id LEFT JOIN buses sb ON l.entity_type='student' AND l.bus_id=sb.id WHERE l.timestamp>=CURRENT_TIMESTAMP-INTERVAL '10 minutes' AND ((l.entity_type='bus' AND b.location_sharing_active=TRUE AND EXISTS(SELECT 1 FROM pinned_buses p WHERE p.user_id=$1 AND (p.bus_id=b.id OR p.bus_number=b.bus_number))) OR (l.entity_type='student' AND sb.id IS NOT NULL AND EXISTS(SELECT 1 FROM pinned_buses p WHERE p.user_id=$1 AND (p.bus_id=sb.id OR p.bus_number=sb.bus_number)))) ORDER BY COALESCE(sb.bus_number,b.bus_number,l.entity_id),l.timestamp DESC,l.id DESC")
+            .bind(user["id"].as_str().unwrap_or_default())
+            .fetch_all(&state.db)
+            .await
+            .map_err(db_error)?
     } else {
-        "SELECT DISTINCT ON (entity_id) id,entity_id,entity_type,latitude,longitude,speed,bearing,CAST(timestamp AS TEXT) AS timestamp,accuracy FROM live_locations WHERE timestamp>=CURRENT_TIMESTAMP-INTERVAL '10 minutes' ORDER BY entity_id,timestamp DESC,id DESC"
+        sqlx::query("SELECT DISTINCT ON (COALESCE(sb.bus_number,b.bus_number,l.entity_id)) l.id,l.entity_id,l.entity_type,l.latitude,l.longitude,l.speed,l.bearing,CAST(l.timestamp AS TEXT) AS timestamp,l.accuracy,COALESCE(sb.bus_number,b.bus_number,l.entity_id) AS bus_number FROM live_locations l LEFT JOIN buses b ON l.entity_type='bus' AND b.id::TEXT=l.entity_id LEFT JOIN buses sb ON l.entity_type='student' AND l.bus_id=sb.id WHERE l.timestamp>=CURRENT_TIMESTAMP-INTERVAL '10 minutes' AND ((l.entity_type='bus' AND b.location_sharing_active=TRUE) OR (l.entity_type='student' AND sb.id IS NOT NULL)) ORDER BY COALESCE(sb.bus_number,b.bus_number,l.entity_id),l.timestamp DESC,l.id DESC")
+            .fetch_all(&state.db)
+            .await
+            .map_err(db_error)?
     };
-    let rows = sqlx::query(query)
-        .fetch_all(&state.db)
-        .await
-        .map_err(db_error)?;
     Ok(Json(Value::Array(rows.iter().map(location_json).collect())))
 }
 

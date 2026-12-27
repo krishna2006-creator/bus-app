@@ -4,6 +4,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:agni_college_bus_tracker/models/bus_location.dart';
 import 'package:agni_college_bus_tracker/models/bus.dart';
 import 'package:agni_college_bus_tracker/config/app_config.dart';
+import 'package:agni_college_bus_tracker/widgets/animated_bus_marker_layer.dart';
 import 'dart:math' as math;
 
 class BusTrackingMapWidget extends StatefulWidget {
@@ -32,7 +33,6 @@ class _BusTrackingMapWidgetState extends State<BusTrackingMapWidget> {
   late MapController mapController;
   final List<Marker> _markers = [];
   final List<LatLng> _routePolyline = [];
-  LatLng? _previousPosition;
 
   @override
   void initState() {
@@ -81,32 +81,6 @@ class _BusTrackingMapWidgetState extends State<BusTrackingMapWidget> {
       }
     }
 
-    // Add animated bus marker
-    _markers.add(
-      Marker(
-        point: currentLatLng,
-        width: 60,
-        height: 60,
-        child: Transform.rotate(
-          angle: _previousPosition != null
-              ? _calculateBearing(
-                      _previousPosition!.latitude,
-                      _previousPosition!.longitude,
-                      location.latitude,
-                      location.longitude) *
-                  math.pi /
-                  180
-              : 0,
-          child: Image.asset(
-            'assets/bus_marker.jpg',
-            fit: BoxFit.contain,
-            width: 50,
-            height: 50,
-          ),
-        ),
-      ),
-    );
-
     // Add boarding point marker
     if (widget.boardingPointLocation != null) {
       _markers.add(
@@ -134,8 +108,6 @@ class _BusTrackingMapWidgetState extends State<BusTrackingMapWidget> {
       ),
     );
 
-    _previousPosition = currentLatLng;
-
     // Smooth camera animation
     try {
       mapController.move(currentLatLng, 15);
@@ -144,18 +116,6 @@ class _BusTrackingMapWidgetState extends State<BusTrackingMapWidget> {
     }
 
     setState(() {});
-  }
-
-  double _calculateBearing(double lat1, double lon1, double lat2, double lon2) {
-    final lat1Rad = lat1 * math.pi / 180;
-    final lat2Rad = lat2 * math.pi / 180;
-    final lon2Rad = lon2 * math.pi / 180;
-    final lon1Rad = lon1 * math.pi / 180;
-
-    final y = math.sin(lon2Rad - lon1Rad) * math.cos(lat2Rad);
-    final x = math.cos(lat1Rad) * math.sin(lat2Rad) -
-        math.sin(lat1Rad) * math.cos(lat2Rad) * math.cos(lon2Rad - lon1Rad);
-    return (math.atan2(y, x) * 180 / math.pi + 360) % 360;
   }
 
   double _calculateDistance(
@@ -272,6 +232,15 @@ class _BusTrackingMapWidgetState extends State<BusTrackingMapWidget> {
                             color: Colors.red.shade400,
                             strokeWidth: 3,
                           ),
+                      ],
+                    ),
+                    AnimatedBusMarkerLayer(
+                      positions: [
+                        BusMarkerPosition(
+                          id: 'tracking:${widget.bus.id}',
+                          point: LatLng(location.latitude, location.longitude),
+                          tooltip: 'Bus ${widget.bus.busNumber}',
+                        ),
                       ],
                     ),
                   ],

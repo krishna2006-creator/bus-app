@@ -106,9 +106,9 @@ void main() async {
   final locationService = LocationService();
   final notificationService = NotificationService();
   final liveTrackingService = LiveTrackingService();
-  final announcementService = AnnouncementService(notificationService);
+  final announcementService = AnnouncementService(authService);
   final requestService = RequestService(notificationService);
-  final fileService = FileService(notificationService);
+  final fileService = FileService(authService);
   final tripService = TripService();
   final feedbackService = FeedbackService(authService);
   final stopPredictionProvider = StopPredictionProvider();
@@ -140,7 +140,7 @@ void main() async {
     notificationService,
     authService,
   );
-  
+
   // CRITICAL FIX: Always start monitoring for a logged-in user at launch. The
   // monitor is a cheap no-op when there are no pinned buses, but keeping it
   // running means a bus pinned later in the session is detected within ~1s.
@@ -154,8 +154,10 @@ void main() async {
   authService.setLogoutCallback(() async {
     debugPrint('🚌 Main: Logout - stopping monitoring');
     pinnedBusMonitorService.stopMonitoring();
+    announcementService.clearForLogout();
+    fileService.clearForLogout();
   });
-  
+
   // CRITICAL FIX: Single merged post-login callback. The old code registered
   // TWO setNotificationCallback calls; the second overwrote the first, so the
   // notification-service reconnect after login was silently dropped. Both jobs
@@ -167,9 +169,14 @@ void main() async {
     } catch (e) {
       debugPrint('⚠️ Main: notification reconnect failed: $e');
     }
+    await Future.wait([
+      announcementService.initialize(),
+      fileService.initialize(),
+    ]);
     await Future.delayed(const Duration(milliseconds: 500));
     if (authService.currentUser != null) {
-      debugPrint('🌙 Main: (Re)starting pinned bus monitoring for user $userId');
+      debugPrint(
+          '🌙 Main: (Re)starting pinned bus monitoring for user $userId');
       pinnedBusMonitorService.startMonitoring();
     }
   });
@@ -289,8 +296,7 @@ class MyApp extends StatelessWidget {
             GoRoute(
               path: '/',
               name: 'home',
-              pageBuilder: (context, state) =>
-                  MaterialPage(child: HomePage()),
+              pageBuilder: (context, state) => MaterialPage(child: HomePage()),
             ),
             GoRoute(
               path: '/login',
@@ -551,7 +557,7 @@ class MyApp extends StatelessWidget {
               path: '/staff/live-tracking',
               name: 'staff-live-tracking',
               pageBuilder: (context, state) => MaterialPage(
-                child: LiveTrackingMapScreen(showOnlyPinnedBuses: true),
+                child: LiveTrackingMapScreen(showOnlyPinnedBuses: false),
               ),
             ),
             GoRoute(

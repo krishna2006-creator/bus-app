@@ -10,6 +10,7 @@ import 'package:agni_college_bus_tracker/services/notification_service.dart';
 import 'package:agni_college_bus_tracker/config/app_config.dart';
 import 'package:go_router/go_router.dart';
 import 'dart:convert';
+import 'package:agni_college_bus_tracker/widgets/animated_bus_marker_layer.dart';
 
 class StaffTrackingPage extends StatefulWidget {
   final Bus bus;
@@ -155,16 +156,14 @@ class _StaffTrackingPageState extends State<StaffTrackingPage> {
                   urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                   userAgentPackageName: 'com.busappvictory.app',
                 ),
-                MarkerLayer(
-                  markers: _busPositions.entries.map((entry) {
-                    return Marker(
+                AnimatedBusMarkerLayer(
+                  positions: _busPositions.entries.map((entry) {
+                    return BusMarkerPosition(
+                      id: 'bus:${entry.key}',
                       point: entry.value,
-                      width: 50,
-                      height: 50,
-                      child: const Icon(Icons.directions_bus,
-                          color: Colors.blue, size: 35),
+                      tooltip: 'Bus ${widget.bus.busNumber}',
                     );
-                  }).toList(),
+                  }).toList(growable: false),
                 ),
               ],
             ),

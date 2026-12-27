@@ -45,13 +45,15 @@ pub(super) fn student_role() -> String {
 
 pub(super) async fn register(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(body): Json<RegisterBody>,
 ) -> ApiResult<Json<Value>> {
     if body.email.trim().is_empty() || body.password.is_empty() {
         return Err(bad_request("Email and password are required"));
     }
-    if !body.role.trim().eq_ignore_ascii_case("student") {
-        return Err(forbidden("Self-registration is only available to students"));
+    let requested_role = normalize_registration_role(&body.role)?;
+    if requested_role != "student" {
+        require_role(&current_user(&headers, &state).await?, &["admin"])?;
     }
     let id = body
         .email
@@ -70,11 +72,19 @@ pub(super) async fn register(
     }
     let password_hash = bcrypt::hash(&body.password, bcrypt::DEFAULT_COST).map_err(internal)?;
     sqlx::query("INSERT INTO users (id,email,hashed_password,full_name,role,phone) VALUES ($1,$2,$3,$4,$5,$6)")
-        .bind(&id).bind(&body.email).bind(password_hash).bind(body.full_name).bind("student").bind(body.phone)
+        .bind(&id).bind(&body.email).bind(password_hash).bind(body.full_name).bind(&requested_role).bind(body.phone)
         .execute(&state.db).await.map_err(db_error)?;
     Ok(Json(
         json!({"access_token": issue_token(&id, &state)?, "token_type": "bearer"}),
     ))
+}
+
+fn normalize_registration_role(role: &str) -> ApiResult<String> {
+    let role = role.trim().to_ascii_lowercase();
+    match role.as_str() {
+        "admin" | "staff" | "student" | "driver" => Ok(role),
+        _ => Err(bad_request("role must be admin, staff, student, or driver")),
+    }
 }
 
 #[derive(Deserialize)]
@@ -143,4 +153,22 @@ pub(super) async fn auth_me(
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
     Ok(Json(current_user(&headers, &state).await?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_registration_role;
+
+    #[test]
+    fn registration_accepts_and_normalizes_supported_roles() {
+        for role in ["admin", "staff", "student", "driver"] {
+            assert_eq!(normalize_registration_role(role).unwrap(), role);
+        }
+        assert_eq!(normalize_registration_role(" ADMIN ").unwrap(), "admin");
+    }
+
+    #[test]
+    fn registration_rejects_unknown_roles() {
+        assert!(normalize_registration_role("superuser").is_err());
+    }
 }

@@ -45,18 +45,18 @@ class Bus {
         busNumber: (json['busNumber'] as String?) ??
             (json['bus_number'] as String?) ??
             '',
-        route:
-            (json['route'] as String?) ?? (json['bus_route'] as String?) ?? '',
+        route: (json['route'] as String?) ??
+            (json['bus_route'] as String?) ??
+            (json['route_name'] as String?) ??
+            '',
         driverName:
             json['driverName'] as String? ?? json['driver_name'] as String?,
         driverPhone:
             json['driverPhone'] as String? ?? json['driver_phone'] as String?,
         isOperating: json['isOperating'] as bool? ??
             json['is_operating'] as bool? ??
-            true,
-        stops: (json['stops'] as List?)?.cast<String>() ??
-            (json['bus_stops'] as List?)?.cast<String>() ??
-            [],
+            ((json['status'] as String?)?.toLowerCase() != 'inactive'),
+        stops: _parseStopNames(json['stops'] ?? json['bus_stops']),
         studentCount:
             json['studentCount'] as int? ?? json['student_count'] as int? ?? 0,
         createdAt: json['createdAt'] != null
@@ -95,4 +95,16 @@ class Bus {
         createdAt: createdAt ?? this.createdAt,
         updatedAt: updatedAt ?? this.updatedAt,
       );
+}
+
+List<String> _parseStopNames(dynamic stops) {
+  if (stops is! List) return [];
+  return stops
+      .map((stop) {
+        if (stop is String) return stop;
+        if (stop is Map) return stop['stop_name']?.toString() ?? '';
+        return '';
+      })
+      .where((name) => name.isNotEmpty)
+      .toList();
 }

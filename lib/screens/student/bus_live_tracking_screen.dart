@@ -7,6 +7,7 @@ import 'package:agni_college_bus_tracker/services/distance_calculator.dart'
     as dist;
 import 'package:agni_college_bus_tracker/models/tracking_models.dart';
 import 'package:agni_college_bus_tracker/config/app_config.dart';
+import 'package:agni_college_bus_tracker/widgets/animated_bus_marker_layer.dart';
 
 /// Delivery-App Style Real-Time Bus Tracking Screen using flutter_map
 /// Shows live tracking similar to Swiggy, Zomato, Amazon delivery
@@ -133,36 +134,6 @@ class _BusLiveTrackingScreenState extends State<BusLiveTrackingScreen> {
       ),
     ];
 
-    // Add bus marker if location available (blue)
-    if (busLocation != null) {
-      markers.add(
-        Marker(
-          point: LatLng(busLocation.latitude, busLocation.longitude),
-          child: Tooltip(
-            message:
-                'Bus Location\nSpeed: ${busLocation.speed.toStringAsFixed(1)} km/h',
-            child: Transform.rotate(
-              angle: busLocation.bearing * 3.14159 / 180,
-              child: Container(
-                decoration: BoxDecoration(
-                  color: Colors.blue,
-                  shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withAlpha(100),
-                      blurRadius: 5,
-                    )
-                  ],
-                ),
-                child: const Icon(Icons.directions_bus,
-                    color: Colors.white, size: 30),
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-
     return Scaffold(
       appBar: AppBar(
         title: const Text('Track Your Bus'),
@@ -201,6 +172,21 @@ class _BusLiveTrackingScreenState extends State<BusLiveTrackingScreen> {
                   ],
                 ),
                 MarkerLayer(markers: markers),
+                if (busLocation != null)
+                  AnimatedBusMarkerLayer(
+                    positions: [
+                      BusMarkerPosition(
+                        id: 'bus:${widget.trackingSession.busId}',
+                        point: LatLng(
+                          busLocation.latitude,
+                          busLocation.longitude,
+                        ),
+                        bearing: busLocation.bearing,
+                        tooltip:
+                            'Bus Location\nSpeed: ${busLocation.speed.toStringAsFixed(1)} km/h',
+                      ),
+                    ],
+                  ),
               ],
             ),
           ),

@@ -10,6 +10,7 @@ import 'package:agni_college_bus_tracker/models/user.dart';
 import 'package:agni_college_bus_tracker/services/auth_service.dart';
 import 'package:agni_college_bus_tracker/services/location_service.dart';
 import 'package:agni_college_bus_tracker/services/pinned_bus_monitor_service.dart';
+import 'package:agni_college_bus_tracker/widgets/animated_bus_marker_layer.dart';
 
 /// Embeddable (Scaffold-free) live bus tracking map.
 ///
@@ -51,6 +52,7 @@ class _AdminLiveTrackingMapViewState extends State<AdminLiveTrackingMapView> {
   final MapController _mapController = MapController();
   Timer? _refreshTimer;
   List<Marker> _allMarkers = [];
+  List<BusMarkerPosition> _busMarkers = [];
   int _visibleBusCount = 0;
   String _lastUpdateTime = 'Updating...';
   bool _isAutoRefresh = true;
@@ -106,13 +108,15 @@ class _AdminLiveTrackingMapViewState extends State<AdminLiveTrackingMapView> {
     }
 
     // Skip setState if count and timestamps haven't changed (reduces jank)
-    final newSignature = '${locationsToShow.length}:${allLocations.map((l) => l.timestamp.millisecondsSinceEpoch).join(",")}';
+    final newSignature =
+        '${locationsToShow.length}:${allLocations.map((l) => l.timestamp.millisecondsSinceEpoch).join(",")}';
     if (_allMarkers.isNotEmpty && _lastSignature == newSignature) {
       return;
     }
     _lastSignature = newSignature;
 
     final markers = <Marker>[];
+    final busMarkers = <BusMarkerPosition>[];
 
     // College marker
     markers.add(
@@ -146,9 +150,26 @@ class _AdminLiveTrackingMapViewState extends State<AdminLiveTrackingMapView> {
 
     // Bus / user markers
     for (final loc in locationsToShow) {
-      final isBus = loc.userType == UserRole.driver;
-      final isPinned =
-          user != null && user.pinnedBuses.contains(loc.busNumber);
+      final isStudentShare =
+          loc.isSharedByStudent || loc.userType == UserRole.student;
+      final isBusLocation =
+          loc.userType == UserRole.driver || isStudentShare;
+      final isPinned = user != null && user.pinnedBuses.contains(loc.busNumber);
+      if (isBusLocation) {
+        busMarkers.add(
+          BusMarkerPosition(
+            id: 'bus:${loc.busNumber}',
+            point: LatLng(loc.latitude, loc.longitude),
+            tooltip: isStudentShare
+                ? 'Student-shared location\n${_busTooltip(loc, isPinned)}'
+                : _busTooltip(loc, isPinned),
+            color: isPinned
+                ? Colors.green
+                : (isStudentShare ? Colors.blue : Colors.orange),
+          ),
+        );
+        continue;
+      }
       markers.add(
         Marker(
           point: LatLng(loc.latitude, loc.longitude),
@@ -156,9 +177,7 @@ class _AdminLiveTrackingMapViewState extends State<AdminLiveTrackingMapView> {
             message: _busTooltip(loc, isPinned),
             child: Container(
               decoration: BoxDecoration(
-                color: isPinned
-                    ? Colors.green
-                    : (isBus ? Colors.orange : Colors.blue),
+                color: Colors.blue,
                 shape: BoxShape.circle,
                 boxShadow: [
                   BoxShadow(
@@ -167,11 +186,7 @@ class _AdminLiveTrackingMapViewState extends State<AdminLiveTrackingMapView> {
                   ),
                 ],
               ),
-              child: Icon(
-                isBus ? Icons.directions_bus : Icons.person,
-                color: Colors.white,
-                size: isPinned ? 32 : 28,
-              ),
+              child: const Icon(Icons.person, color: Colors.white, size: 28),
             ),
           ),
         ),
@@ -181,6 +196,7 @@ class _AdminLiveTrackingMapViewState extends State<AdminLiveTrackingMapView> {
     if (mounted) {
       setState(() {
         _allMarkers = markers;
+        _busMarkers = busMarkers;
         _visibleBusCount = locationsToShow.length;
         _lastUpdateTime = DateTime.now().toString().split('.')[0];
       });
@@ -226,11 +242,11 @@ class _AdminLiveTrackingMapViewState extends State<AdminLiveTrackingMapView> {
             ),
             children: [
               TileLayer(
-                urlTemplate:
-                    'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                 userAgentPackageName: 'com.busappvictory.app',
               ),
               MarkerLayer(markers: _allMarkers),
+              AnimatedBusMarkerLayer(positions: _busMarkers),
             ],
           ),
         ),

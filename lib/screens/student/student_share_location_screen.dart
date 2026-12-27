@@ -10,6 +10,7 @@ import 'package:agni_college_bus_tracker/models/bus.dart';
 import 'package:agni_college_bus_tracker/services/location_service.dart';
 import 'package:agni_college_bus_tracker/config/app_config.dart';
 import 'package:agni_college_bus_tracker/widgets/pop_scope.dart';
+import 'package:agni_college_bus_tracker/widgets/animated_bus_marker_layer.dart';
 
 /// Student Location Sharing Screen
 class StudentShareLocationScreen extends StatefulWidget {
@@ -27,6 +28,7 @@ class _StudentShareLocationScreenState
   final MapController _mapController = MapController();
 
   LatLng? _currentPos;
+  bool _mapReady = false;
   bool _isSharing = false;
   bool _isManualRefreshing = false;
   int _updateCount = 0;
@@ -121,12 +123,14 @@ class _StudentShareLocationScreenState
             'Location updated • $_updateCount updates';
       } else if (!sharing && _locationService?.sharingError != null) {
         _currentPos = null;
+        _mapReady = false;
         _statusMessage = _locationService!.sharingError!;
       } else if (!sharing) {
         _currentPos = null;
+        _mapReady = false;
       }
     });
-    if (location != null) {
+    if (location != null && _mapReady) {
       _mapController.move(LatLng(location.latitude, location.longitude), 16);
     }
   }
@@ -256,6 +260,13 @@ class _StudentShareLocationScreenState
                       options: MapOptions(
                         initialCenter: _currentPos!,
                         initialZoom: 16,
+                        onMapReady: () {
+                          _mapReady = true;
+                          final currentPos = _currentPos;
+                          if (currentPos != null) {
+                            _mapController.move(currentPos, 16);
+                          }
+                        },
                       ),
                       children: [
                         TileLayer(
@@ -265,11 +276,6 @@ class _StudentShareLocationScreenState
                         ),
                         MarkerLayer(
                           markers: [
-                            Marker(
-                              point: _currentPos!,
-                              child: const Icon(Icons.person_pin_circle,
-                                  color: Colors.blue, size: 40),
-                            ),
                             const Marker(
                               point: LatLng(
                                 AppConfig.collegeLatitude,
@@ -277,6 +283,17 @@ class _StudentShareLocationScreenState
                               ),
                               child: Icon(Icons.school,
                                   color: Colors.red, size: 40),
+                            ),
+                          ],
+                        ),
+                        AnimatedBusMarkerLayer(
+                          positions: [
+                            BusMarkerPosition(
+                              id: 'student-share:${widget.bus.id}',
+                              point: _currentPos!,
+                              tooltip:
+                                  'Bus ${widget.bus.busNumber} • Your shared location',
+                              color: Colors.blue,
                             ),
                           ],
                         ),
@@ -350,7 +367,7 @@ class _StudentShareLocationScreenState
     setState(() => _isManualRefreshing = true);
     try {
       await _locationService!.refreshStudentLocation();
-      _setStatus('Location refreshed');
+      _setStatus(_locationService!.sharingError ?? 'Location refreshed');
     } catch (e) {
       _setStatus('Refresh failed: $e', isError: true);
     } finally {

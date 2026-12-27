@@ -68,6 +68,14 @@ pub(super) fn router() -> Router<AppState> {
             get(student_stop).put(set_student_stop_query),
         )
         .route("/students/me/boarding_stop/{id}", put(set_student_stop))
+        .route(
+            "/students/me/boarding-confirmations",
+            get(boarding_confirmations),
+        )
+        .route(
+            "/students/me/boarding-confirmations/{bus_id}",
+            post(confirm_boarding),
+        )
         .route("/students/me/predictions", get(student_prediction))
         .route("/students/pin-bus", post(pin_bus_number))
         .route("/students/unpin-bus", post(unpin_bus_number))

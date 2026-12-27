@@ -9,6 +9,7 @@ import 'package:agni_college_bus_tracker/models/bus_location.dart'; // Keep this
 import 'package:agni_college_bus_tracker/models/user.dart';
 import 'package:agni_college_bus_tracker/config/app_config.dart';
 import 'package:agni_college_bus_tracker/services/api_service.dart';
+import 'package:agni_college_bus_tracker/widgets/animated_bus_marker_layer.dart';
 
 /// Live Tracking Screen for Shared Bus Locations
 /// Shows real-time location of buses when students are actively sharing location
@@ -76,7 +77,7 @@ class _SharedBusTrackingScreenState extends State<SharedBusTrackingScreen> {
       _channel = WebSocketChannel.connect(Uri.parse(url));
       _channel!.stream.listen((message) {
         final data = jsonDecode(message);
-        final type = data['type'];
+        final type = data['type']?.toString().toUpperCase();
         final payload = data['payload'] ?? data['data'] ?? data;
         final senderId =
             (payload['id'] ?? payload['user_id'] ?? 'unknown').toString();
@@ -202,18 +203,21 @@ class _SharedBusTrackingScreenState extends State<SharedBusTrackingScreen> {
                     ),
                   ),
 
-                  // Bus location marker
-                  ..._activeLocations.entries.map((entry) {
+                  // Shared student/staff locations
+                  ..._activeLocations.entries
+                      .where((entry) =>
+                          entry.value.userType == UserRole.staff ||
+                          entry.value.userType == UserRole.admin)
+                      .map((entry) {
                     final loc = entry.value;
                     return Marker(
                       width: 80,
                       height: 80,
                       point: LatLng(loc.latitude, loc.longitude),
                       child: Tooltip(
-                        message:
-                            'Bus ${widget.bus.busNumber} (${loc.userType.toString().split('.').last})',
+                        message: loc.userName,
                         child: const Icon(
-                          Icons.directions_bus,
+                          Icons.person_pin_circle,
                           color: Colors.blue,
                           size: 40,
                         ),
@@ -221,6 +225,25 @@ class _SharedBusTrackingScreenState extends State<SharedBusTrackingScreen> {
                     );
                   }),
                 ],
+              ),
+              AnimatedBusMarkerLayer(
+                positions: _activeLocations.entries
+                    .where((entry) =>
+                        entry.value.userType == UserRole.driver ||
+                        entry.value.userType == UserRole.student)
+                    .map((entry) {
+                  final location = entry.value;
+                  final isStudentShare =
+                      location.userType == UserRole.student;
+                  return BusMarkerPosition(
+                    id: 'bus:${entry.key}',
+                    point: LatLng(location.latitude, location.longitude),
+                    tooltip: isStudentShare
+                        ? 'Bus ${widget.bus.busNumber}\nShared by ${location.userName}'
+                        : 'Bus ${widget.bus.busNumber}',
+                    color: isStudentShare ? Colors.blue : Colors.orange,
+                  );
+                }).toList(growable: false),
               ),
             ],
           ),

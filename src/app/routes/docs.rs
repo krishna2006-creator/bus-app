@@ -37,6 +37,13 @@ const ENDPOINTS: &[(&str, &str, bool, bool)] = &[
     ("/students/me/boarding_stop", "get", true, false),
     ("/students/me/boarding_stop", "put", true, true),
     ("/students/me/boarding_stop/{id}", "put", true, true),
+    ("/students/me/boarding-confirmations", "get", true, false),
+    (
+        "/students/me/boarding-confirmations/{bus_id}",
+        "post",
+        true,
+        true,
+    ),
     ("/students/me/predictions", "get", true, false),
     ("/students/pin-bus", "post", true, true),
     ("/students/unpin-bus", "post", true, true),
@@ -136,6 +143,12 @@ pub(crate) fn openapi_document() -> OpenApi {
                 "default": {"description": "Error response"}
             }),
         );
+        if *path == "/auth/register" {
+            operation_object.insert("security".to_owned(), json!([{}, {"BearerAuth": []}]));
+        }
+        if *path == "/" || *path == "/health" {
+            operation_object.insert("servers".to_owned(), json!([{"url": "/"}]));
+        }
         if !path_parameters.is_empty() {
             operation_object.insert("parameters".to_owned(), json!(path_parameters));
         }
@@ -143,7 +156,55 @@ pub(crate) fn openapi_document() -> OpenApi {
             operation_object.insert("security".to_owned(), json!([{"BearerAuth": []}]));
         }
         if *has_body {
-            let request_content = if *path == "/documents/upload" {
+            let request_content = if *path == "/auth/login" {
+                json!({
+                    "application/json": {
+                        "schema": {
+                            "type": "object",
+                            "required": ["username", "password"],
+                            "properties": {
+                                "username": {
+                                    "type": "string",
+                                    "description": "Existing account ID or email address."
+                                },
+                                "password": {"type": "string", "format": "password"}
+                            },
+                            "example": {
+                                "username": "student@example.com",
+                                "password": "your-password"
+                            }
+                        }
+                    }
+                })
+            } else if *path == "/auth/register" {
+                json!({
+                    "application/json": {
+                        "schema": {
+                            "type": "object",
+                            "required": ["email", "password"],
+                            "properties": {
+                                "email": {"type": "string", "format": "email"},
+                                "password": {"type": "string", "format": "password"},
+                                "full_name": {"type": "string"},
+                                "role": {
+                                    "type": "string",
+                                    "enum": ["admin", "student", "staff", "driver"],
+                                    "default": "student",
+                                    "description": "Students may self-register. Creating admin, staff, or driver accounts requires an authenticated admin JWT."
+                                },
+                                "phone": {"type": "string"}
+                            },
+                            "example": {
+                                "email": "student@example.com",
+                                "password": "choose-a-password",
+                                "full_name": "Student Name",
+                                "role": "student",
+                                "phone": "9876543210"
+                            }
+                        }
+                    }
+                })
+            } else if *path == "/documents/upload" {
                 json!({
                     "multipart/form-data": {
                         "schema": {
@@ -189,15 +250,20 @@ pub(crate) fn openapi_document() -> OpenApi {
         "info": {
             "title": "Bus Tracking API",
             "version": env!("CARGO_PKG_VERSION"),
-            "description": "Rust/Axum backend API. Request body schemas are generic; see the Flutter client and API implementation for exact field definitions."
+            "description": "Rust/Axum backend API. Click Authorize and enter an existing account ID or email and password to obtain a JWT. The JWT identifies the account; authorization roles are loaded from the account in the database. Student accounts may self-register; creating admin, staff, or driver accounts requires an authenticated administrator."
         },
+        "servers": [{"url": "/api", "description": "Rust API"}],
         "paths": paths,
         "components": {
             "securitySchemes": {
                 "BearerAuth": {
-                    "type": "http",
-                    "scheme": "bearer",
-                    "bearerFormat": "JWT"
+                    "type": "oauth2",
+                    "flows": {
+                        "password": {
+                            "tokenUrl": "/api/auth/login",
+                            "scopes": {}
+                        }
+                    }
                 }
             }
         }
@@ -218,9 +284,33 @@ mod tests {
             value["paths"]["/tracking/sessions/{id}"]["put"]["security"][0]["BearerAuth"],
             json!([])
         );
-        assert!(
-            value["components"]["securitySchemes"]["BearerAuth"]["scheme"].as_str()
-                == Some("bearer")
+        assert_eq!(
+            value["components"]["securitySchemes"]["BearerAuth"]["type"],
+            "oauth2"
+        );
+        assert_eq!(
+            value["components"]["securitySchemes"]["BearerAuth"]["flows"]["password"]["tokenUrl"],
+            "/api/auth/login"
+        );
+        assert_eq!(value["servers"][0]["url"], "/api");
+    }
+
+    #[test]
+    fn auth_operations_document_login_fields_and_student_only_registration() {
+        let document =
+            serde_json::to_value(openapi_document()).expect("serialize OpenAPI document");
+        let login = &document["paths"]["/auth/login"]["post"]["requestBody"]["content"]
+            ["application/json"]["schema"];
+        assert_eq!(login["required"], json!(["username", "password"]));
+        assert_eq!(login["properties"]["username"]["type"], "string");
+        assert_eq!(login["properties"]["password"]["format"], "password");
+
+        let register = &document["paths"]["/auth/register"]["post"]["requestBody"]["content"]
+            ["application/json"]["schema"];
+        assert_eq!(register["required"], json!(["email", "password"]));
+        assert_eq!(
+            register["properties"]["role"]["enum"],
+            json!(["admin", "student", "staff", "driver"])
         );
     }
 }

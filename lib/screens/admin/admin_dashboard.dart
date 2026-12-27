@@ -6,10 +6,9 @@ import 'package:agni_college_bus_tracker/services/auth_service.dart';
 import 'package:agni_college_bus_tracker/services/bus_service.dart';
 import 'package:agni_college_bus_tracker/services/location_service.dart';
 import 'package:agni_college_bus_tracker/services/request_service.dart';
-import 'package:agni_college_bus_tracker/services/trip_service.dart';
 import 'package:agni_college_bus_tracker/widgets/bus_card.dart';
-import 'package:agni_college_bus_tracker/widgets/dashboard_tracking_widget.dart';
 import 'package:agni_college_bus_tracker/widgets/pop_scope.dart';
+import 'package:agni_college_bus_tracker/screens/admin/admin_live_tracking_screen.dart';
 
 class AdminDashboard extends StatefulWidget {
   const AdminDashboard({super.key});
@@ -20,7 +19,7 @@ class AdminDashboard extends StatefulWidget {
 
 class _AdminDashboardState extends State<AdminDashboard> {
   final TextEditingController _busSearchController = TextEditingController();
-  bool _showBusList = false;
+  bool _showBusList = true;
   String _busSearchQuery = '';
 
   @override
@@ -31,7 +30,6 @@ class _AdminDashboardState extends State<AdminDashboard> {
       if (!mounted) return;
       context.read<BusService>().initialize();
       context.read<LocationService>().initialize();
-      context.read<TripService>().initialize();
     });
   }
 
@@ -116,7 +114,8 @@ class _AdminDashboardState extends State<AdminDashboard> {
     }
     final busService = context.watch<BusService>();
     final requestService = context.watch<RequestService>();
-    final tripService = context.watch<TripService>();
+    final locationService = context.watch<LocationService>();
+    final activeTripCount = locationService.allLocations.keys.toSet().length;
 
     try {
       return AppPopScope(
@@ -189,10 +188,8 @@ class _AdminDashboardState extends State<AdminDashboard> {
                                 final busService = context.read<BusService>();
                                 final locationService =
                                     context.read<LocationService>();
-                                final tripService = context.read<TripService>();
                                 await busService.initialize();
                                 await locationService.initialize();
-                                await tripService.initialize();
                                 if (mounted) setState(() {});
                               },
                               tooltip: 'Refresh data',
@@ -221,7 +218,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
                             const SizedBox(width: AppSpacing.md),
                             _StatCard(
                               icon: Icons.trip_origin,
-                              count: tripService.activeTrips.length.toString(),
+                              count: activeTripCount.toString(),
                               label: 'Active Trips',
                             ),
                           ],
@@ -230,21 +227,31 @@ class _AdminDashboardState extends State<AdminDashboard> {
                     ),
                   ),
 
-                  // Live Tracking Map Section
+                  // Live Location Sharing
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      AppSpacing.sm,
+                      AppSpacing.md,
+                      AppSpacing.sm,
+                      AppSpacing.xs,
+                    ),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'Live Location Sharing',
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
                   Consumer<LocationService>(
                     builder: (context, locationService, _) {
-                      final hasActiveBuses = context
-                          .watch<BusService>()
-                          .buses
-                          .any((bus) =>
-                              locationService
-                                  .getBestLocationForBus(bus.busNumber) !=
-                              null);
-
-                      if (!hasActiveBuses) {
+                      if (locationService.allLocations.isEmpty) {
                         return Padding(
                           padding: const EdgeInsets.fromLTRB(AppSpacing.sm,
-                              AppSpacing.sm, AppSpacing.sm, AppSpacing.xs),
+                              AppSpacing.xs, AppSpacing.sm, AppSpacing.xs),
                           child: Card(
                             elevation: 2,
                             shape: RoundedRectangleBorder(
@@ -255,21 +262,18 @@ class _AdminDashboardState extends State<AdminDashboard> {
                                 children: [
                                   Icon(Icons.location_off,
                                       size: 48, color: Colors.grey.shade400),
-                                  const SizedBox(height: 12),
-                                  Text(
-                                    'No Active Tracking',
+                                  const SizedBox(height: AppSpacing.xs),
+                                  const Text(
+                                    'No active location shares',
                                     style: TextStyle(
-                                      fontSize: 16,
                                       fontWeight: FontWeight.w600,
-                                      color: Colors.grey.shade700,
                                     ),
                                   ),
-                                  const SizedBox(height: 8),
+                                  const SizedBox(height: AppSpacing.xs),
                                   Text(
-                                    'Bus locations will appear here when drivers start sharing their location.',
+                                    'Student and driver locations appear here while sharing is active.',
                                     textAlign: TextAlign.center,
                                     style: TextStyle(
-                                      fontSize: 14,
                                       color: Colors.grey.shade600,
                                     ),
                                   ),
@@ -279,8 +283,51 @@ class _AdminDashboardState extends State<AdminDashboard> {
                           ),
                         );
                       }
-
-                      return const DashboardTrackingWidget();
+                      final liveLocations = locationService.allLocations.values
+                          .toList()
+                        ..sort((a, b) => a.busNumber.compareTo(b.busNumber));
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.sm,
+                        ),
+                        child: Column(
+                          children: [
+                            const Card(
+                              clipBehavior: Clip.antiAlias,
+                              child: AdminLiveTrackingMapView(
+                                showStatusBar: true,
+                                mapHeight: 240,
+                              ),
+                            ),
+                            Card(
+                              child: Column(
+                                children: liveLocations.map((location) {
+                                  final isStudentShare =
+                                      location.isSharedByStudent;
+                                  return ListTile(
+                                    leading: Icon(
+                                      Icons.directions_bus,
+                                      color: isStudentShare
+                                          ? Colors.blue
+                                          : Colors.deepOrange,
+                                    ),
+                                    title: Text('Bus ${location.busNumber}'),
+                                    subtitle: Text(
+                                      '${isStudentShare ? 'Student' : 'Driver'} sharing - ${location.timestamp.toLocal().toString().split('.').first}',
+                                    ),
+                                    trailing: const Icon(
+                                      Icons.open_in_new,
+                                      size: 18,
+                                    ),
+                                    onTap: () =>
+                                        context.push('/admin/live-tracking'),
+                                  );
+                                }).toList(),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
                     },
                   ),
 

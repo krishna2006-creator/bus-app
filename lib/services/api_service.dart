@@ -28,7 +28,7 @@ class ApiService {
           'is_public': isPublic,
         }),
       );
-      if (response.statusCode == 200) {
+      if (response.statusCode >= 200 && response.statusCode < 300) {
         debugPrint('Location posted successfully');
         return true;
       } else {
@@ -130,7 +130,7 @@ class ApiService {
     }
   }
 
-  static Future<bool> createAnnouncement(
+  static Future<Map<String, dynamic>?> createAnnouncement(
       String title, String message, String targetRole) async {
     final url = Uri.parse('$baseUrl/announcements');
     try {
@@ -143,9 +143,27 @@ class ApiService {
           'target_role': targetRole,
         }),
       );
-      return response.statusCode == 200 || response.statusCode == 201;
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        final data = json.decode(response.body);
+        if (data is Map<String, dynamic>) return data;
+        debugPrint('Unexpected response while creating announcement');
+      } else {
+        debugPrint(
+            'Failed to create announcement: ${response.statusCode} - ${response.body}');
+      }
     } catch (e) {
       debugPrint('Exception while creating announcement: $e');
+    }
+    return null;
+  }
+
+  static Future<bool> deleteAnnouncement(int announcementId) async {
+    final url = Uri.parse('$baseUrl/announcements/$announcementId');
+    try {
+      final response = await http.delete(url, headers: await getHeaders());
+      return response.statusCode >= 200 && response.statusCode < 300;
+    } catch (e) {
+      debugPrint('Exception while deleting announcement: $e');
       return false;
     }
   }
@@ -245,6 +263,21 @@ class ApiService {
     return null;
   }
 
+  static Future<List<dynamic>> getBoardingConfirmations() async {
+    final data = await get('/students/me/boarding-confirmations');
+    if (data is List<dynamic>) return data;
+    throw const FormatException('Invalid boarding confirmations response');
+  }
+
+  static Future<Map<String, dynamic>> confirmBoarding(
+    int busId,
+    String status,
+  ) {
+    return post('/students/me/boarding-confirmations/$busId', {
+      'status': status,
+    });
+  }
+
   // ==================== NEW: DISMISS ENDPOINTS ====================
   static Future<bool> dismissAnnouncement(int announcementId) async {
     final url = Uri.parse('$baseUrl/announcements/$announcementId/dismiss');
@@ -268,6 +301,17 @@ class ApiService {
           response.statusCode == 204;
     } catch (e) {
       debugPrint('Exception while dismissing document: $e');
+      return false;
+    }
+  }
+
+  static Future<bool> deleteDocument(int documentId) async {
+    final url = Uri.parse('$baseUrl/documents/$documentId');
+    try {
+      final response = await http.delete(url, headers: await getHeaders());
+      return response.statusCode >= 200 && response.statusCode < 300;
+    } catch (e) {
+      debugPrint('Exception while deleting document: $e');
       return false;
     }
   }

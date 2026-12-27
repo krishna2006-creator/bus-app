@@ -1,20 +1,24 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:agni_college_bus_tracker/models/announcement.dart';
 import 'package:agni_college_bus_tracker/models/user.dart';
-import 'package:agni_college_bus_tracker/services/notification_service.dart';
 import 'package:agni_college_bus_tracker/services/api_service.dart';
+import 'package:agni_college_bus_tracker/services/auth_service.dart';
 
 class AnnouncementService extends ChangeNotifier {
   static const _announcementsKey = 'announcements';
+  final AuthService _authService;
   List<Announcement> _announcements = [];
-  AnnouncementService(NotificationService notificationService);
+  AnnouncementService(this._authService);
 
   List<Announcement> get announcements => _announcements;
+  String get _storageKey =>
+      '${_announcementsKey}_${_authService.currentUser?.id ?? 'anonymous'}';
 
   Future<void> initialize() async {
+    _announcements = [];
+    notifyListeners();
     try {
       final List<dynamic> data = await ApiService.get('/announcements');
       _announcements = data
@@ -25,7 +29,7 @@ class AnnouncementService extends ChangeNotifier {
       debugPrint(
           'Error loading announcements from backend, falling back to local SharedPreferences: $e');
       final prefs = await SharedPreferences.getInstance();
-      final announcementsJson = prefs.getString(_announcementsKey);
+      final announcementsJson = prefs.getString(_storageKey);
 
       if (announcementsJson != null) {
         try {
@@ -67,13 +71,13 @@ class AnnouncementService extends ChangeNotifier {
       targetRole = 'driver';
     }
 
-    final success = await ApiService.createAnnouncement(
+    final created = await ApiService.createAnnouncement(
       announcement.title,
       announcement.message,
       targetRole,
     );
 
-    if (success) {
+    if (created != null) {
       try {
         final List<dynamic> data = await ApiService.get('/announcements/');
         _announcements = data
@@ -82,7 +86,7 @@ class AnnouncementService extends ChangeNotifier {
         await _saveAnnouncements();
       } catch (e) {
         debugPrint('Error refreshing announcements: $e');
-        _announcements.insert(0, announcement);
+        _announcements.insert(0, Announcement.fromJson(created));
         await _saveAnnouncements();
       }
     } else {
@@ -94,18 +98,16 @@ class AnnouncementService extends ChangeNotifier {
     // No local notifications needed here to avoid duplicate alerts on the creator's device.
   }
 
-  Future<void> deleteAnnouncement(String id) async {
-    // Try to delete from backend first
-    try {
-      final response = await http.delete(
-        Uri.parse('${ApiService.baseUrl}/announcements/$id'),
-        headers: await ApiService.getHeaders(),
-      );
-      if (response.statusCode == 200) {
-        debugPrint('Announcement deleted from backend');
-      }
-    } catch (e) {
-      debugPrint('Backend delete failed, removing locally: $e');
+  Future<void> deleteAnnouncement(String id, {required bool globally}) async {
+    final announcementId = int.tryParse(id);
+    if (announcementId == null) {
+      throw StateError('This announcement cannot be deleted while offline.');
+    }
+    final deleted = globally
+        ? await ApiService.deleteAnnouncement(announcementId)
+        : await ApiService.dismissAnnouncement(announcementId);
+    if (!deleted) {
+      throw StateError('Could not delete the announcement. Please try again.');
     }
 
     _announcements.removeWhere((a) => a.id == id);
@@ -113,10 +115,15 @@ class AnnouncementService extends ChangeNotifier {
     notifyListeners();
   }
 
+  void clearForLogout() {
+    _announcements = [];
+    notifyListeners();
+  }
+
   Future<void> _saveAnnouncements() async {
     final prefs = await SharedPreferences.getInstance();
     final announcementsJson =
         json.encode(_announcements.map((e) => e.toJson()).toList());
-    await prefs.setString(_announcementsKey, announcementsJson);
+    await prefs.setString(_storageKey, announcementsJson);
   }
 }

@@ -1,23 +1,18 @@
-import 'package:flutter/foundation.dart' show kIsWeb;
-
 // App configuration constants.
 
 /// Application Configuration - Centralized constants
 class AppConfig {
   // Backend Configuration
-  // Debug mode uses http/ws for local testing; release uses https/wss for production
   static String get apiScheme {
-    if (const bool.fromEnvironment('dart.vm.product') == false) {
-      return 'http';
-    }
-    return String.fromEnvironment('API_SCHEME', defaultValue: 'https');
+    const override = String.fromEnvironment('API_SCHEME');
+    if (override.isNotEmpty) return override;
+    return _usesLocalBackend ? 'http' : 'https';
   }
 
   static String get wsScheme {
-    if (const bool.fromEnvironment('dart.vm.product') == false) {
-      return 'ws';
-    }
-    return String.fromEnvironment('WS_SCHEME', defaultValue: 'wss');
+    const override = String.fromEnvironment('WS_SCHEME');
+    if (override.isNotEmpty) return override;
+    return _usesLocalBackend ? 'ws' : 'wss';
   }
 
   static String get domain {
@@ -26,26 +21,15 @@ class AppConfig {
       return override;
     }
 
-    // Production backend URL (Railway)
-    const productionUrl = 'bus-app-production-e6cfa2fe.up.railway.app';
+    return 'bus-app-production-e6cfa2fe.up.railway.app';
+  }
 
-    // Local development URL
-    // - Web browser (run on same PC): use localhost
-    // - Android emulator: use 10.0.2.2
-    // - Physical phone on same Wi-Fi: use your PC's local IP (192.168.29.123)
-    const webLocalUrl = 'localhost:8000';
-    const localUrl = '192.168.29.123:8000';
-
-    // Use local URL for debug mode, production for release
-    // This allows local testing without Railway
-    if (const bool.fromEnvironment('dart.vm.product') == false) {
-      // Debug mode - use local backend
-      // Web (same PC) -> localhost; Android/others -> local IP
-      if (kIsWeb) return webLocalUrl;
-      return localUrl;
-    }
-
-    return productionUrl;
+  static bool get _usesLocalBackend {
+    const override = String.fromEnvironment('API_DOMAIN');
+    return override.startsWith('localhost') ||
+        override.startsWith('127.0.0.1') ||
+        override.startsWith('10.0.2.2') ||
+        override.startsWith('192.168.');
   }
 
   static String get baseUrl => '$apiScheme://$domain/api';

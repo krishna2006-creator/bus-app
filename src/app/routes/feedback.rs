@@ -50,7 +50,7 @@ pub(super) async fn create_feedback(
     super::notifications::notify_role(
         &state,
         "admin",
-        None,
+        user.get("id").and_then(Value::as_str),
         "New Feedback Received",
         &format!(
             "{} has submitted feedback: {}",
@@ -100,7 +100,8 @@ pub(super) async fn reply_feedback(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
-    require_role(&current_user(&headers, &state).await?, &["admin"])?;
+    let user = current_user(&headers, &state).await?;
+    require_role(&user, &["admin"])?;
     let reply = body.get("reply").and_then(Value::as_str).unwrap_or("");
     let row = sqlx::query(
         "UPDATE feedback SET reply=$1,replied=TRUE,replied_at=CURRENT_TIMESTAMP WHERE id=$2 RETURNING user_id,subject",
@@ -113,21 +114,23 @@ pub(super) async fn reply_feedback(
     let row = row.ok_or_else(|| not_found("Feedback not found"))?;
     let user_id: String = row.try_get("user_id").map_err(internal)?;
     let subject: String = row.try_get("subject").map_err(internal)?;
-    super::notifications::notify_user(
-        &state,
-        &user_id,
-        "Feedback Reply Received",
-        &format!("Admin has replied to your feedback: {subject}"),
-        "feedback_reply",
-        json!({
-            "feedback_id": id,
-            "reply": reply,
-            "notificationType": "feedback",
-            "targetScreen": "/student/feedback",
-            "entityId": id.to_string()
-        }),
-    )
-    .await;
+    if user.get("id").and_then(Value::as_str) != Some(user_id.as_str()) {
+        super::notifications::notify_user(
+            &state,
+            &user_id,
+            "Feedback Reply Received",
+            &format!("Admin has replied to your feedback: {subject}"),
+            "feedback_reply",
+            json!({
+                "feedback_id": id,
+                "reply": reply,
+                "notificationType": "feedback",
+                "targetScreen": "/student/feedback",
+                "entityId": id.to_string()
+            }),
+        )
+        .await;
+    }
     Ok(Json(
         json!({"status":"success","message":"Reply sent successfully"}),
     ))

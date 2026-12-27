@@ -14,6 +14,7 @@ import 'package:agni_college_bus_tracker/config/app_config.dart';
 import 'package:agni_college_bus_tracker/models/bus.dart';
 import 'package:agni_college_bus_tracker/models/bus_location.dart';
 import 'package:agni_college_bus_tracker/models/user.dart';
+import 'package:agni_college_bus_tracker/widgets/animated_bus_marker_layer.dart';
 
 /// Live Bus Tracking Screen for Students, Staff, and Drivers
 /// Real-time visualization of buses on the map
@@ -35,6 +36,7 @@ class _LiveTrackingMapScreenState extends State<LiveTrackingMapScreen> {
   final MapController _mapController = MapController();
   Timer? _refreshTimer;
   List<Marker> _allMarkers = [];
+  List<BusMarkerPosition> _busMarkers = [];
   int _visibleBusCount = 0;
   String _lastUpdateTime = 'Updating...';
   bool _isAutoRefresh = true;
@@ -62,7 +64,7 @@ class _LiveTrackingMapScreenState extends State<LiveTrackingMapScreen> {
     try {
       final authService = context.read<AuthService>();
       final user = authService.currentUser;
-      
+
       if (user != null) {
         // Try to get user's boarding stop location
         final headers = await ApiService.getHeaders();
@@ -97,12 +99,12 @@ class _LiveTrackingMapScreenState extends State<LiveTrackingMapScreen> {
     final locationService = context.read<LocationService>();
     final authService = context.read<AuthService>();
     final pinnedBusMonitor = context.read<PinnedBusMonitorService>();
-    
+
     final user = authService.currentUser;
     if (user == null) return;
 
     List<BusLocation> locationsToShow = [];
-    
+
     if (widget.showOnlyPinnedBuses && user.pinnedBuses.isNotEmpty) {
       // Show only pinned buses
       final allLocations = locationService.allLocations.values.toList();
@@ -117,6 +119,7 @@ class _LiveTrackingMapScreenState extends State<LiveTrackingMapScreen> {
     }
 
     List<Marker> markers = [];
+    final busMarkers = <BusMarkerPosition>[];
 
     // Add college marker
     markers.add(
@@ -178,7 +181,23 @@ class _LiveTrackingMapScreenState extends State<LiveTrackingMapScreen> {
     for (final loc in locationsToShow) {
       final isPinned = user.pinnedBuses.contains(loc.busNumber);
       final trackingData = pinnedBusMonitor.trackingData[loc.busNumber];
-      
+      final isStudentShare =
+          loc.isSharedByStudent || loc.userType == UserRole.student;
+      if (loc.userType == UserRole.driver || isStudentShare) {
+        busMarkers.add(
+          BusMarkerPosition(
+            id: 'bus:${loc.busNumber}',
+            point: LatLng(loc.latitude, loc.longitude),
+            tooltip: isStudentShare
+                ? 'Student-shared location\n${_getBusTooltip(loc, trackingData)}'
+                : _getBusTooltip(loc, trackingData),
+            color: isPinned
+                ? Colors.green
+                : (isStudentShare ? Colors.blue : Colors.orange),
+          ),
+        );
+        continue;
+      }
       markers.add(
         Marker(
           point: LatLng(loc.latitude, loc.longitude),
@@ -186,7 +205,7 @@ class _LiveTrackingMapScreenState extends State<LiveTrackingMapScreen> {
             message: _getBusTooltip(loc, trackingData),
             child: Container(
               decoration: BoxDecoration(
-                color: isPinned ? Colors.green : Colors.orange,
+                color: Colors.blue,
                 shape: BoxShape.circle,
                 boxShadow: [
                   BoxShadow(
@@ -195,11 +214,7 @@ class _LiveTrackingMapScreenState extends State<LiveTrackingMapScreen> {
                   )
                 ],
               ),
-              child: Icon(
-                Icons.directions_bus,
-                color: Colors.white,
-                size: isPinned ? 32 : 28,
-              ),
+              child: const Icon(Icons.person, color: Colors.white, size: 28),
             ),
           ),
         ),
@@ -209,6 +224,7 @@ class _LiveTrackingMapScreenState extends State<LiveTrackingMapScreen> {
     if (mounted) {
       setState(() {
         _allMarkers = markers;
+        _busMarkers = busMarkers;
         _visibleBusCount = locationsToShow.length;
         _lastUpdateTime = DateTime.now().toString().split('.')[0];
       });
@@ -218,13 +234,13 @@ class _LiveTrackingMapScreenState extends State<LiveTrackingMapScreen> {
   String _getBusTooltip(BusLocation loc, PinnedBusTrackingData? trackingData) {
     String tooltip = 'Bus #${loc.busNumber}\n';
     tooltip += 'Speed: ${loc.speed.toStringAsFixed(1)} km/h\n';
-    
+
     if (trackingData != null) {
       tooltip += 'Status: ${trackingData.statusLabel}\n';
       tooltip += 'Distance: ${trackingData.distanceKm.toStringAsFixed(2)} km\n';
       tooltip += 'ETA: ${trackingData.etaMinutes} min\n';
     }
-    
+
     tooltip += 'Updated: ${loc.timestamp.toString().split('.')[0]}';
     return tooltip;
   }
@@ -233,7 +249,7 @@ class _LiveTrackingMapScreenState extends State<LiveTrackingMapScreen> {
   Widget build(BuildContext context) {
     final authService = context.watch<AuthService>();
     final pinnedBusMonitor = context.watch<PinnedBusMonitorService>();
-    
+
     if (authService.currentUser == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) context.go('/login');
@@ -297,6 +313,7 @@ class _LiveTrackingMapScreenState extends State<LiveTrackingMapScreen> {
                   userAgentPackageName: 'com.busappvictory.app',
                 ),
                 MarkerLayer(markers: _allMarkers),
+                AnimatedBusMarkerLayer(positions: _busMarkers),
               ],
             ),
           ),
@@ -383,7 +400,7 @@ class _LiveTrackingMapScreenState extends State<LiveTrackingMapScreen> {
                   itemBuilder: (context, index) {
                     final busNumber = user.pinnedBuses[index];
                     final data = trackingData[busNumber];
-                    
+
                     return Card(
                       margin: const EdgeInsets.symmetric(vertical: 4),
                       child: ListTile(

@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="640" viewBox="0 0 960 640">
+  <defs>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="5" stdDeviation="8" flood-color="#10233f" flood-opacity=".18"/>
+    </filter>
+    <pattern id="grid" width="44" height="44" patternUnits="userSpaceOnUse">
+      <path d="M44 0H0V44" fill="none" stroke="#e8edf2" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect width="960" height="640" rx="28" fill="#f3f6fa"/>
+  <rect x="28" y="28" width="904" height="584" rx="24" fill="#fff" filter="url(#shadow)"/>
+  <text x="64" y="80" fill="#172b4d" font-family="Arial, sans-serif" font-size="25" font-weight="700">Student location sharing</text>
+  <text x="64" y="108" fill="#65758b" font-family="Arial, sans-serif" font-size="15">Bus 32 · Live location</text>
+  <rect x="64" y="132" width="832" height="390" rx="18" fill="#eaf1e8"/>
+  <rect x="64" y="132" width="832" height="390" rx="18" fill="url(#grid)" opacity=".72"/>
+
+  <path d="M80 426 C190 396 212 333 311 342 C418 352 431 268 523 264 C632 259 646 189 736 198 C793 204 836 179 885 157"
+        fill="none" stroke="#d1d8df" stroke-width="42" stroke-linecap="round"/>
+  <path d="M80 426 C190 396 212 333 311 342 C418 352 431 268 523 264 C632 259 646 189 736 198 C793 204 836 179 885 157"
+        fill="none" stroke="#fff" stroke-width="34" stroke-linecap="round"/>
+  <path d="M80 426 C190 396 212 333 311 342 C418 352 431 268 523 264 C632 259 646 189 736 198 C793 204 836 179 885 157"
+        fill="none" stroke="#4c8bf5" stroke-width="5" stroke-linecap="round" stroke-dasharray="2 13"/>
+
+  <g opacity=".28" transform="translate(245 348)">
+    <circle r="23" fill="#4c8bf5"/>
+    <path d="M-11-10h22a4 4 0 0 1 4 4v15h-30V-6a4 4 0 0 1 4-4z" fill="#fff"/>
+    <rect x="-10" y="-6" width="8" height="7" rx="1" fill="#4c8bf5"/>
+    <rect x="2" y="-6" width="8" height="7" rx="1" fill="#4c8bf5"/>
+    <circle cx="-8" cy="10" r="2.5" fill="#fff"/>
+    <circle cx="8" cy="10" r="2.5" fill="#fff"/>
+  </g>
+  <g opacity=".48" transform="translate(445 278)">
+    <circle r="23" fill="#4c8bf5"/>
+    <path d="M-11-10h22a4 4 0 0 1 4 4v15h-30V-6a4 4 0 0 1 4-4z" fill="#fff"/>
+    <rect x="-10" y="-6" width="8" height="7" rx="1" fill="#4c8bf5"/>
+    <rect x="2" y="-6" width="8" height="7" rx="1" fill="#4c8bf5"/>
+    <circle cx="-8" cy="10" r="2.5" fill="#fff"/>
+    <circle cx="8" cy="10" r="2.5" fill="#fff"/>
+  </g>
+  <g transform="translate(650 211)" filter="url(#shadow)">
+    <circle r="31" fill="#2878e5" stroke="#fff" stroke-width="4"/>
+    <path d="M-13-14h26a5 5 0 0 1 5 5v19h-36V-9a5 5 0 0 1 5-5z" fill="#fff"/>
+    <rect x="-11" y="-9" width="9" height="8" rx="1.5" fill="#2878e5"/>
+    <rect x="2" y="-9" width="9" height="8" rx="1.5" fill="#2878e5"/>
+    <rect x="-11" y="2" width="22" height="3" rx="1.5" fill="#2878e5"/>
+    <circle cx="-9" cy="12" r="3" fill="#fff"/>
+    <circle cx="9" cy="12" r="3" fill="#fff"/>
+  </g>
+  <rect x="671" y="164" width="126" height="34" rx="17" fill="#fff" filter="url(#shadow)"/>
+  <text x="734" y="186" text-anchor="middle" fill="#1e3a5f" font-family="Arial, sans-serif" font-size="14" font-weight="700">Bus 32 · Live</text>
+
+  <g transform="translate(826 401)">
+    <circle r="18" fill="#e04a55"/>
+    <path d="M-10-2h20v13h-20z" fill="#fff"/>
+    <path d="M-7-10h14v8H-7z" fill="#fff"/>
+    <path d="M-13 11h26" stroke="#fff" stroke-width="3" stroke-linecap="round"/>
+  </g>
+  <text x="826" y="436" text-anchor="middle" fill="#7a3440" font-family="Arial, sans-serif" font-size="13" font-weight="700">College</text>
+
+  <path d="M275 469 C387 478 463 430 515 384" fill="none" stroke="#2878e5" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="m507 383 11-4-3 12" fill="none" stroke="#2878e5" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="286" y="497" fill="#425b79" font-family="Arial, sans-serif" font-size="13">Earlier GPS positions (illustration)</text>
+
+  <circle cx="82" cy="560" r="7" fill="#2878e5"/>
+  <text x="99" y="565" fill="#334b69" font-family="Arial, sans-serif" font-size="16" font-weight="700">The live bus icon glides between location updates</text>
+  <text x="64" y="590" fill="#75849a" font-family="Arial, sans-serif" font-size="12">Illustration only — the app shows one live marker, not the faded trail.</text>
+</svg>

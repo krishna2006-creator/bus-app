@@ -1,6 +1,6 @@
 use super::super::*;
 
-pub(super) const STUDENT_LOCATION_UPSERT: &str = "INSERT INTO live_locations(entity_id,entity_type,latitude,longitude,speed,bearing,accuracy) VALUES($1,'student',$2,$3,$4,$5,$6) ON CONFLICT (entity_id) WHERE entity_type='student' DO UPDATE SET latitude=EXCLUDED.latitude,longitude=EXCLUDED.longitude,speed=EXCLUDED.speed,bearing=EXCLUDED.bearing,accuracy=EXCLUDED.accuracy,timestamp=CURRENT_TIMESTAMP";
+pub(super) const STUDENT_LOCATION_UPSERT: &str = "INSERT INTO live_locations(entity_id,entity_type,bus_id,latitude,longitude,speed,bearing,accuracy) VALUES($1,'student',$2,$3,$4,$5,$6,$7) ON CONFLICT (entity_id) WHERE entity_type='student' DO UPDATE SET bus_id=COALESCE(EXCLUDED.bus_id,live_locations.bus_id),latitude=EXCLUDED.latitude,longitude=EXCLUDED.longitude,speed=EXCLUDED.speed,bearing=EXCLUDED.bearing,accuracy=EXCLUDED.accuracy,timestamp=CURRENT_TIMESTAMP";
 
 #[derive(Deserialize)]
 pub(super) struct NotifyBody {
@@ -17,13 +17,30 @@ pub(super) async fn send_notification(
     headers: HeaderMap,
     Json(payload): Json<NotifyBody>,
 ) -> ApiResult<Json<Value>> {
-    require_role(&current_user(&headers, &state).await?, &["admin"])?;
+    let user = current_user(&headers, &state).await?;
+    require_role(&user, &["admin"])?;
     if payload.title.trim().is_empty()
         || payload.title.len() > 200
         || payload.body.trim().is_empty()
         || payload.body.len() > 2000
     {
         return Err(bad_request("title/body length is invalid"));
+    }
+    let sender_id = user["id"].as_str().unwrap_or_default();
+    let sender_device: bool = sqlx::query(
+        "SELECT EXISTS(SELECT 1 FROM device_tokens WHERE token=$1 AND user_id=$2) AS sender_device",
+    )
+    .bind(&payload.token)
+    .bind(sender_id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(db_error)?
+    .try_get("sender_device")
+    .map_err(internal)?;
+    if sender_device {
+        return Err(forbidden(
+            "Cannot send a notification to the sender's own device",
+        ));
     }
     let sound = payload.sound.as_deref().unwrap_or("default");
     let priority = payload.priority.as_deref().unwrap_or("high");
@@ -107,6 +124,12 @@ pub(super) async fn record_location(
     let speed = body.get("speed").and_then(Value::as_f64).unwrap_or(0.0);
     let bearing = body.get("bearing").and_then(Value::as_f64).unwrap_or(0.0);
     let accuracy = body.get("accuracy").and_then(Value::as_f64).unwrap_or(0.0);
+    let student_bus_id = body
+        .get("bus_id")
+        .and_then(|value| value.as_i64().or_else(|| value.as_str()?.parse().ok()));
+    if let Some(bus_id) = student_bus_id {
+        ensure_can_share_bus(&state, &user, bus_id).await?;
+    }
     if !speed.is_finite() || !bearing.is_finite() || !accuracy.is_finite() {
         return Err(bad_request(
             "speed, bearing, and accuracy must be finite numbers",
@@ -115,6 +138,7 @@ pub(super) async fn record_location(
     let row = if entity_type == "student" {
         sqlx::query(&format!("{STUDENT_LOCATION_UPSERT} RETURNING id"))
             .bind(&entity_id)
+            .bind(student_bus_id)
             .bind(latitude)
             .bind(longitude)
             .bind(speed)
@@ -136,8 +160,18 @@ pub(super) async fn record_location(
             .await
             .map_err(db_error)?
     };
+    if entity_type == "bus" {
+        let bus_id = entity_id
+            .parse::<i64>()
+            .map_err(|_| internal("resolved bus id is invalid"))?;
+        super::notifications::notify_students_near_boarding_stop(
+            &state, bus_id, latitude, longitude,
+        )
+        .await
+        .map_err(db_error)?;
+    }
     let now = Utc::now().to_rfc3339();
-    let response = json!({"id":row.try_get::<i64,_>("id").unwrap_or_default(),"entity_id":entity_id,"entity_type":entity_type,"bus_id":if entity_type=="bus" {entity_id.parse::<i64>().ok()} else {None},"latitude":latitude,"longitude":longitude,"speed":speed,"bearing":bearing,"timestamp":now,"accuracy":accuracy});
+    let response = json!({"id":row.try_get::<i64,_>("id").unwrap_or_default(),"entity_id":entity_id,"entity_type":entity_type,"bus_id":if entity_type=="bus" {entity_id.parse::<i64>().ok()} else {student_bus_id},"latitude":latitude,"longitude":longitude,"speed":speed,"bearing":bearing,"timestamp":now,"accuracy":accuracy});
     let event = json!({"type":"location_update","payload":response});
     let _ = state.events.send(event);
     Ok((StatusCode::CREATED, Json(response)))
@@ -159,6 +193,15 @@ pub(super) async fn public_location(
         })
         .ok_or_else(|| bad_request("bus_id is required"))?;
     let bus_id = resolve_bus_id(&state, &bus_key).await?;
+    let bus = sqlx::query("SELECT bus_number FROM buses WHERE id=$1")
+        .bind(bus_id)
+        .fetch_one(&state.db)
+        .await
+        .map_err(db_error)?;
+    let bus_number = bus
+        .try_get::<Option<String>, _>("bus_number")
+        .map_err(internal)?
+        .unwrap_or_else(|| bus_id.to_string());
     let latitude = body
         .get("latitude")
         .and_then(Value::as_f64)
@@ -177,6 +220,7 @@ pub(super) async fn public_location(
         user["id"].as_str().unwrap_or_default().to_owned()
     };
     let entity_type = if is_driver { "bus" } else { "student" };
+    let mut student_share_started = false;
     if is_driver {
         sqlx::query("INSERT INTO live_locations(entity_id,entity_type,latitude,longitude,speed,bearing,accuracy) VALUES($1,'bus',$2,$3,$4,0,0)")
             .bind(&entity_id)
@@ -187,16 +231,35 @@ pub(super) async fn public_location(
             .await
             .map_err(db_error)?;
     } else {
+        let mut transaction = state.db.begin().await.map_err(db_error)?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1)::BIGINT)")
+            .bind(&entity_id)
+            .execute(&mut *transaction)
+            .await
+            .map_err(db_error)?;
+        let recently_shared: bool = sqlx::query(
+            "SELECT EXISTS(SELECT 1 FROM live_locations WHERE entity_id=$1 AND entity_type='student' AND bus_id=$2 AND timestamp >= CURRENT_TIMESTAMP - INTERVAL '2 minutes') AS recently_shared",
+        )
+        .bind(&entity_id)
+        .bind(bus_id)
+        .fetch_one(&mut *transaction)
+        .await
+        .map_err(db_error)?
+        .try_get("recently_shared")
+        .map_err(internal)?;
         sqlx::query(STUDENT_LOCATION_UPSERT)
             .bind(&entity_id)
+            .bind(bus_id)
             .bind(latitude)
             .bind(longitude)
             .bind(speed)
             .bind(0.0)
             .bind(0.0)
-            .execute(&state.db)
+            .execute(&mut *transaction)
             .await
             .map_err(db_error)?;
+        transaction.commit().await.map_err(db_error)?;
+        student_share_started = !recently_shared;
     }
     let now = Utc::now().to_rfc3339();
     if is_driver {
@@ -205,11 +268,52 @@ pub(super) async fn public_location(
             .execute(&state.db)
             .await
             .map_err(db_error)?;
+        super::notifications::notify_students_near_boarding_stop(
+            &state, bus_id, latitude, longitude,
+        )
+        .await
+        .map_err(db_error)?;
     }
-    let payload = json!({"bus_id":bus_id,"entity_id":entity_id,"entity_type":entity_type,"user_id":user["id"],"latitude":latitude,"longitude":longitude,"speed":speed,"timestamp":now});
+    let payload = json!({"bus_id":bus_id,"bus_number":bus_number,"entity_id":entity_id,"entity_type":entity_type,"user_id":user["id"],"user_name":user["full_name"],"user_role":role(&user),"latitude":latitude,"longitude":longitude,"speed":speed,"timestamp":now});
     let _ = state
         .events
         .send(json!({"type":"location_update","payload":payload}));
+    if student_share_started {
+        let student_name = user["full_name"].as_str().unwrap_or("A student");
+        let notification_data = json!({
+            "bus_id": bus_id,
+            "notificationType": "location_shared",
+            "targetScreen": "/admin/live-tracking",
+            "entityId": bus_id.to_string()
+        });
+        for target_role in ["admin", "staff"] {
+            super::notifications::notify_role(
+                &state,
+                target_role,
+                Some(&entity_id),
+                "Student Location Shared",
+                &format!("{student_name} started sharing location for Bus {bus_number}."),
+                "location_shared",
+                notification_data.clone(),
+            )
+            .await;
+        }
+        super::notifications::notify_pinned_students_except(
+            &state,
+            bus_id,
+            &entity_id,
+            "Student Location Shared",
+            &format!("{student_name} started sharing location for Bus {bus_number}."),
+            "location_shared",
+            json!({
+                "bus_id": bus_id,
+                "notificationType": "location_shared",
+                "targetScreen": "/student/live-tracking",
+                "entityId": bus_id.to_string()
+            }),
+        )
+        .await;
+    }
     Ok(Json(json!({
         "status": "success",
         "message": "Location updated",
@@ -224,6 +328,15 @@ pub(super) async fn delete_public_location(
 ) -> ApiResult<Json<Value>> {
     let user = current_user(&headers, &state).await?;
     let id = resolve_bus_id(&state, &bus_key).await?;
+    let bus = sqlx::query("SELECT bus_number FROM buses WHERE id=$1")
+        .bind(id)
+        .fetch_one(&state.db)
+        .await
+        .map_err(db_error)?;
+    let bus_number = bus
+        .try_get::<Option<String>, _>("bus_number")
+        .map_err(internal)?
+        .unwrap_or_else(|| id.to_string());
     if role(&user) != "student" {
         ensure_can_share_bus(&state, &user, id).await?;
     }
@@ -246,8 +359,9 @@ pub(super) async fn delete_public_location(
         )
     };
     if entity_type == "student" {
-        sqlx::query("DELETE FROM live_locations WHERE entity_id=$1 AND entity_type='student'")
+        sqlx::query("DELETE FROM live_locations WHERE entity_id=$1 AND entity_type='student' AND (bus_id=$2 OR bus_id IS NULL)")
             .bind(&entity_id)
+            .bind(id)
             .execute(&state.db)
             .await
             .map_err(db_error)?;
@@ -272,6 +386,7 @@ pub(super) async fn delete_public_location(
         "type": "LOCATION_CLEARED",
         "payload": {
             "bus_id": id,
+            "bus_number": bus_number,
             "entity_id": entity_id,
             "entity_type": entity_type
         }
@@ -289,16 +404,18 @@ pub(super) async fn ensure_can_share_bus(
         "driver" if user["assigned_bus_id"].as_i64() == Some(bus_id) => Ok(()),
         "driver" => Err(forbidden("Driver is not assigned to this bus")),
         "student" => {
-            let pinned = sqlx::query("SELECT 1 FROM pinned_buses p JOIN buses b ON b.id=$2 WHERE p.user_id=$1 AND (p.bus_id=$2 OR p.bus_number=b.bus_number) LIMIT 1")
-                .bind(user["id"].as_str().unwrap_or_default())
-                .bind(bus_id)
-                .fetch_optional(&state.db)
-                .await
-                .map_err(db_error)?;
-            if pinned.is_some() {
+            let bus_exists: bool =
+                sqlx::query("SELECT EXISTS(SELECT 1 FROM buses WHERE id=$1) AS bus_exists")
+                    .bind(bus_id)
+                    .fetch_one(&state.db)
+                    .await
+                    .map_err(db_error)?
+                    .try_get("bus_exists")
+                    .map_err(internal)?;
+            if bus_exists {
                 Ok(())
             } else {
-                Err(forbidden("Pin this bus before sharing your location"))
+                Err(not_found("Bus not found"))
             }
         }
         _ => Err(forbidden(

@@ -11,7 +11,7 @@ import 'package:agni_college_bus_tracker/services/announcement_service.dart';
 import 'package:agni_college_bus_tracker/services/notification_service.dart';
 import 'package:agni_college_bus_tracker/config/app_config.dart';
 import 'package:agni_college_bus_tracker/models/user.dart';
-import 'package:agni_college_bus_tracker/screens/admin/admin_live_tracking_screen.dart';
+import 'package:agni_college_bus_tracker/widgets/animated_bus_marker_layer.dart';
 
 class StudentDashboard extends StatefulWidget {
   const StudentDashboard({super.key});
@@ -205,20 +205,9 @@ class _StudentDashboardState extends State<StudentDashboard> {
                         icon: Icons.feedback,
                         color: Colors.purple,
                         onTap: () => context.push('/student/feedback'))),
-                const SizedBox(width: 12),
-                Expanded(
-                    child: _buildFeatureCard(context,
-                        title: "Live Bus Tracking",
-                        description: "Track buses on map",
-                        icon: Icons.map,
-                        color: Colors.deepOrange,
-                        onTap: () => context.push('/student/live-tracking'))),
               ],
             ),
             const SizedBox(height: 16),
-
-            // Live Tracking Section - Only show if tracking is actually live
-            _buildConditionalLiveTracking(context),
 
             // Stop Prediction Widget - ONLY SHOW IF BUSES ARE PINNED AND HAS SELECTED STOP
             if (user.pinnedBuses.isNotEmpty) ...[
@@ -290,15 +279,18 @@ class _StudentDashboardState extends State<StudentDashboard> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         IconButton(
-                            icon: const Icon(Icons.track_changes,
-                                color: Colors.redAccent),
-                            onPressed: () =>
-                                context.push('/admin/track-bus', extra: bus)),
-                        IconButton(
                             icon: const Icon(Icons.location_on,
                                 color: Colors.green),
                             onPressed: () => context
                                 .push('/student/share-location', extra: bus)),
+                        IconButton(
+                          icon: const Icon(Icons.map, color: Colors.deepOrange),
+                          tooltip: 'Live tracking',
+                          onPressed: () => context.push(
+                            '/admin/track-bus',
+                            extra: bus,
+                          ),
+                        ),
                         IconButton(
                           icon: Icon(
                               isPinned
@@ -306,11 +298,14 @@ class _StudentDashboardState extends State<StudentDashboard> {
                                   : Icons.push_pin_outlined,
                               color: isPinned ? Colors.blue : Colors.grey),
                           onPressed: () async {
+                            final stopPredictionProvider =
+                                context.read<StopPredictionProvider>();
                             if (isPinned) {
                               await auth.unpinBus(bus.busNumber);
                             } else {
                               await auth.pinBus(bus.busNumber);
                             }
+                            await stopPredictionProvider.refreshPredictions();
                           },
                         ),
                       ],
@@ -384,35 +379,6 @@ class _StudentDashboardState extends State<StudentDashboard> {
     }
   }
 
-  Widget _buildConditionalLiveTracking(BuildContext context) {
-    final auth = context.watch<AuthService>();
-    final user = auth.currentUser;
-
-    // Only show the live tracking map if the student has pinned buses.
-    // This keeps the tracking context visible for the buses they care about.
-    final hasPinnedBuses = user?.pinnedBuses.isNotEmpty ?? false;
-
-    if (!hasPinnedBuses) return const SizedBox.shrink();
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text("Live Tracking",
-            style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-        const SizedBox(height: 8),
-        // Lightweight map (same admin live tracking) WITHOUT a nested Scaffold,
-        // so there is no double screen or lag inside the dashboard scroll view.
-        AdminLiveTrackingMapView(
-          showOnlyPinnedBuses: false,
-          showStatusBar: true,
-          showPinnedStatus: true,
-          mapHeight: 240,
-        ),
-        const SizedBox(height: 16),
-      ],
-    );
-  }
-
   Widget _buildStopPredictionWidget(BuildContext context, User user) {
     final provider = context.watch<StopPredictionProvider>();
     final prediction = provider.prediction;
@@ -450,14 +416,20 @@ class _StudentDashboardState extends State<StudentDashboard> {
                         point: selectedStop.location,
                         child: const Icon(Icons.location_on,
                             color: Colors.blue, size: 35)),
-                  if (provider.liveBusLocation != null)
-                    Marker(
-                      point: LatLng(provider.liveBusLocation!.latitude,
-                          provider.liveBusLocation!.longitude),
-                      child:
-                          Image.asset('assets/dog.png', width: 30, height: 30),
-                    ),
                 ]),
+                if (provider.liveBusLocation != null)
+                  AnimatedBusMarkerLayer(
+                    positions: [
+                      BusMarkerPosition(
+                        id: 'dashboard:${provider.liveBusLocation!.busNumber}',
+                        point: LatLng(
+                          provider.liveBusLocation!.latitude,
+                          provider.liveBusLocation!.longitude,
+                        ),
+                        tooltip: 'Bus ${provider.liveBusLocation!.busNumber}',
+                      ),
+                    ],
+                  ),
               ],
             ),
           ),
@@ -474,16 +446,21 @@ class _StudentDashboardState extends State<StudentDashboard> {
                     children: [
                       Text(
                           prediction != null
-                              ? "${prediction.etaMinutes} min away"
+                              ? (prediction.etaMinutes <= 0
+                                  ? "Arriving now"
+                                  : "${prediction.etaMinutes} min away")
                               : (selectedStop != null
-                                  ? "Tracking ${selectedStop.name}"
+                                  ? "Waiting for pinned bus"
                                   : "No Stop Set"),
                           style: const TextStyle(
                               fontWeight: FontWeight.bold, fontSize: 17)),
                       Text(
                           prediction != null
                               ? "${prediction.distanceKm.toStringAsFixed(1)} km to your stop"
-                              : "Tap to set boarding point",
+                              : (provider.predictionNotice ??
+                                  (selectedStop != null
+                                      ? "Waiting for a live bus location"
+                                      : "Tap to set boarding point")),
                           style: const TextStyle(
                               color: Colors.grey, fontSize: 13)),
                     ],

@@ -8,6 +8,7 @@ import 'package:agni_college_bus_tracker/models/prediction_models.dart';
 import 'package:agni_college_bus_tracker/providers/stop_prediction_provider.dart';
 import 'package:agni_college_bus_tracker/services/live_tracking_service.dart';
 import 'package:agni_college_bus_tracker/config/app_config.dart';
+import 'package:agni_college_bus_tracker/widgets/animated_bus_marker_layer.dart';
 
 /// Flutter Map based Stop Prediction Screen - Google Maps style
 /// Full screen map with floating search, markers, and bottom sheet UI
@@ -23,6 +24,9 @@ class _StopPredictionScreenV2State extends State<StopPredictionScreenV2> {
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
   Timer? _debounce;
+  StopPredictionProvider? _predictionProvider;
+  String? _lastFittedRouteKey;
+  int? _confirmingBoardingBusId;
 
   bool _isSearchFocused = false;
 
@@ -41,6 +45,8 @@ class _StopPredictionScreenV2State extends State<StopPredictionScreenV2> {
     Future.microtask(() {
       if (!mounted) return;
       final provider = context.read<StopPredictionProvider>();
+      _predictionProvider = provider;
+      provider.addListener(_fitPredictionRoute);
       final liveTracking = context.read<LiveTrackingService>();
       provider.setLiveTrackingService(liveTracking);
       provider.initAsync();
@@ -49,6 +55,7 @@ class _StopPredictionScreenV2State extends State<StopPredictionScreenV2> {
 
   @override
   void dispose() {
+    _predictionProvider?.removeListener(_fitPredictionRoute);
     _searchController.dispose();
     _searchFocus.dispose();
     _mapController.dispose();
@@ -73,6 +80,39 @@ class _StopPredictionScreenV2State extends State<StopPredictionScreenV2> {
     });
   }
 
+  Future<void> _confirmBoarding(
+    StopPredictionProvider provider,
+    BoardingConfirmation confirmation,
+    String status,
+  ) async {
+    if (_confirmingBoardingBusId != null) return;
+    setState(() => _confirmingBoardingBusId = confirmation.busId);
+    try {
+      await provider.confirmBoarding(confirmation.busId, status);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              status == 'boarded'
+                  ? 'Boarded status confirmed for today.'
+                  : 'Missed status confirmed for today.',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(e.toString().replaceFirst('Exception: ', '')),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _confirmingBoardingBusId = null);
+    }
+  }
+
   void _fitSearchMarkers(List<BusStop> stops) {
     if (stops.isEmpty) return;
 
@@ -88,6 +128,39 @@ class _StopPredictionScreenV2State extends State<StopPredictionScreenV2> {
     );
   }
 
+  void _fitPredictionRoute() {
+    final stop = _predictionProvider?.selectedStop;
+    final prediction = _predictionProvider?.prediction;
+    final routePoints = _predictionProvider?.routePoints ?? const [];
+    if (stop == null || prediction == null || routePoints.length < 2) {
+      return;
+    }
+
+    final routeKey =
+        '${prediction.busId}:${stop.location.latitude}:${stop.location.longitude}';
+    if (_lastFittedRouteKey == routeKey) return;
+    _lastFittedRouteKey = routeKey;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final bounds = LatLngBounds.fromPoints([
+        ...routePoints,
+        stop.location,
+      ]);
+      _mapController.fitCamera(
+        CameraFit.bounds(
+          bounds: bounds,
+          padding: const EdgeInsets.only(
+            top: 110,
+            left: 48,
+            right: 48,
+            bottom: 280,
+          ),
+        ),
+      );
+    });
+  }
+
   void _onSearchFocusChanged() {
     setState(() {
       _isSearchFocused = _searchFocus.hasFocus;
@@ -95,6 +168,7 @@ class _StopPredictionScreenV2State extends State<StopPredictionScreenV2> {
   }
 
   void _selectStop(BusStop stop) {
+    _lastFittedRouteKey = null;
     final provider = context.read<StopPredictionProvider>();
     provider.setPreviewStop(stop);
     _searchController.text = stop.name; // Keep the name in the bar for context
@@ -131,6 +205,7 @@ class _StopPredictionScreenV2State extends State<StopPredictionScreenV2> {
   }
 
   void _changeStop() {
+    _lastFittedRouteKey = null;
     final provider = context.read<StopPredictionProvider>();
     _searchController.clear();
     provider.clearSelection();
@@ -180,7 +255,6 @@ class _StopPredictionScreenV2State extends State<StopPredictionScreenV2> {
   List<Marker> _buildMarkers(StopPredictionProvider provider) {
     final selectedStop = provider.selectedStop;
     final previewStop = provider.previewStop;
-    final busLocation = provider.liveBusLocation;
 
     List<Marker> markers = [];
 
@@ -232,26 +306,6 @@ class _StopPredictionScreenV2State extends State<StopPredictionScreenV2> {
       );
     }
 
-    // Bus location marker - use dog.png icon
-    if (busLocation != null) {
-      markers.add(
-        Marker(
-          width: 60,
-          height: 60,
-          point: LatLng(busLocation.latitude, busLocation.longitude),
-          child: Tooltip(
-            message: 'Bus ${busLocation.busNumber}',
-            child: Image.asset(
-              'assets/dog.png',
-              width: 50,
-              height: 50,
-              fit: BoxFit.contain,
-            ),
-          ),
-        ),
-      );
-    }
-
     // Search Result Markers (Secondary markers) - Always show current search results
     for (var stop in provider.searchResults) {
       // Skip if this is the active/preview stop (already has a primary marker)
@@ -284,6 +338,8 @@ class _StopPredictionScreenV2State extends State<StopPredictionScreenV2> {
         final selectedStop = provider.selectedStop;
         final previewStop = provider.previewStop;
         final prediction = provider.prediction;
+        final routePoints = provider.routePoints;
+        final boardingConfirmation = provider.currentBoardingConfirmation;
         final activeStop = selectedStop ?? previewStop;
 
         return Scaffold(
@@ -309,19 +365,35 @@ class _StopPredictionScreenV2State extends State<StopPredictionScreenV2> {
                         'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                     userAgentPackageName: 'com.busapp.victory',
                   ),
-                  if ((prediction?.routePoints.length ?? 0) > 1)
+                  if (routePoints.length > 1)
                     PolylineLayer(
                       polylines: [
                         Polyline(
-                          points: prediction!.routePoints,
+                          points: routePoints,
+                          color: Colors.white,
+                          strokeWidth: 9,
+                        ),
+                        Polyline(
+                          points: routePoints,
                           color: Colors.blue,
-                          strokeWidth: 4,
+                          strokeWidth: 5,
                         ),
                       ],
                     ),
                   MarkerLayer(
                     markers: _buildMarkers(provider),
                   ),
+                  if (provider.liveBusLocation case final busLocation?)
+                    AnimatedBusMarkerLayer(
+                      positions: [
+                        BusMarkerPosition(
+                          id: 'prediction:${busLocation.busNumber}',
+                          point: LatLng(
+                              busLocation.latitude, busLocation.longitude),
+                          tooltip: 'Bus ${busLocation.busNumber}',
+                        ),
+                      ],
+                    ),
                 ],
               ),
 
@@ -576,22 +648,31 @@ class _StopPredictionScreenV2State extends State<StopPredictionScreenV2> {
                                     ),
                                     _buildLiveInfo(
                                       'Distance',
-                                      '${provider.busDistanceKm.toStringAsFixed(1)} km',
+                                      provider.prediction == null
+                                          ? '--'
+                                          : '${provider.busDistanceKm.toStringAsFixed(1)} km',
                                     ),
                                     _buildLiveInfo(
                                       'Speed',
-                                      '${provider.busSpeedKmh.toStringAsFixed(0)} km/h',
+                                      provider.liveBusLocation == null
+                                          ? '--'
+                                          : '${provider.busSpeedKmh.toStringAsFixed(0)} km/h',
                                     ),
                                     _buildLiveInfo(
                                       'ETA',
-                                      '${provider.busEtaMinutes} min',
+                                      provider.prediction == null
+                                          ? '--'
+                                          : provider.busEtaMinutes <= 0
+                                              ? 'Arriving'
+                                              : '${provider.busEtaMinutes} min',
                                     ),
                                   ],
                                 ),
                                 if (!provider.isBusLive) ...[
                                   const SizedBox(height: 8),
-                                  const Text(
-                                    'Waiting for bus to start sharing location...',
+                                  Text(
+                                    provider.predictionNotice ??
+                                        'Waiting for a live bus location...',
                                     style: TextStyle(
                                       fontSize: 12,
                                       color: Colors.grey,
@@ -609,6 +690,78 @@ class _StopPredictionScreenV2State extends State<StopPredictionScreenV2> {
                               style: TextStyle(
                                 fontSize: 12,
                                 color: Colors.grey[600],
+                              ),
+                            ),
+                          ],
+                          if (boardingConfirmation != null) ...[
+                            const SizedBox(height: 12),
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: boardingConfirmation.status == 'pending'
+                                    ? Colors.orange.withValues(alpha: 0.12)
+                                    : Colors.green.withValues(alpha: 0.1),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color:
+                                      boardingConfirmation.status == 'pending'
+                                          ? Colors.orange
+                                          : Colors.green,
+                                ),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    boardingConfirmation.status == 'pending'
+                                        ? 'Bus ${boardingConfirmation.busNumber} is within 2 km'
+                                        : boardingConfirmation.status ==
+                                                'boarded'
+                                            ? 'Boarded confirmed for today'
+                                            : 'Missed confirmed for today',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  if (boardingConfirmation.status ==
+                                      'pending') ...[
+                                    const SizedBox(height: 4),
+                                    const Text('Did you board this bus today?'),
+                                    const SizedBox(height: 8),
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: OutlinedButton(
+                                            onPressed:
+                                                _confirmingBoardingBusId == null
+                                                    ? () => _confirmBoarding(
+                                                          provider,
+                                                          boardingConfirmation,
+                                                          'missed',
+                                                        )
+                                                    : null,
+                                            child: const Text('Missed'),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: ElevatedButton(
+                                            onPressed:
+                                                _confirmingBoardingBusId == null
+                                                    ? () => _confirmBoarding(
+                                                          provider,
+                                                          boardingConfirmation,
+                                                          'boarded',
+                                                        )
+                                                    : null,
+                                            child: const Text('Boarded'),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ],
                               ),
                             ),
                           ],

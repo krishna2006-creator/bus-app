@@ -7,6 +7,7 @@ import 'package:agni_college_bus_tracker/services/api_service.dart';
 class BusService extends ChangeNotifier {
   static const _busesKey = 'buses';
   List<Bus> _buses = [];
+  bool _backendBusListLoaded = false;
 
   List<Bus> get buses => _buses;
 
@@ -15,14 +16,16 @@ class BusService extends ChangeNotifier {
     await _fetchFromBackend();
 
     // Fallback to local storage if backend fails
-    if (_buses.isEmpty) {
+    if (_buses.isEmpty && !_backendBusListLoaded) {
       final prefs = await SharedPreferences.getInstance();
       final busesJson = prefs.getString(_busesKey);
 
       if (busesJson != null) {
         try {
           final List decoded = json.decode(busesJson);
-          _buses = decoded.map((e) => Bus.fromJson(e as Map<String, dynamic>)).toList();
+          _buses = decoded
+              .map((e) => Bus.fromJson(e as Map<String, dynamic>))
+              .toList();
         } catch (e) {
           debugPrint('Error loading buses: $e');
           await _loadDefaultBuses();
@@ -45,9 +48,10 @@ class BusService extends ChangeNotifier {
   Future<void> _fetchFromBackend() async {
     try {
       final data = await ApiService.get('/buses');
-      if (data is List) {
+      if (data is List && data.isNotEmpty) {
         _buses =
             data.map((b) => Bus.fromJson(b as Map<String, dynamic>)).toList();
+        _backendBusListLoaded = true;
         debugPrint('Loaded ${_buses.length} buses from backend');
       }
     } catch (e) {
@@ -300,7 +304,28 @@ class BusService extends ChangeNotifier {
   }
 
   Future<void> addBus(Bus bus) async {
-    _buses.add(bus);
+    final created = await ApiService.post('/buses', {
+      'bus_number': bus.busNumber,
+      'route_name': bus.route,
+      'capacity': null,
+      'driver_id': null,
+      'driver_name': bus.driverName,
+      'status': bus.isOperating ? 'active' : 'inactive',
+      'driver_phone': bus.driverPhone,
+      'stops': bus.stops.asMap().entries.map((entry) {
+        return {
+          'stop_name': entry.value,
+          'latitude': null,
+          'longitude': null,
+          'stop_order': entry.key,
+          'scheduled_time': null,
+        };
+      }).toList(),
+    });
+    final createdBus = Bus.fromJson(created);
+    _buses
+        .removeWhere((existing) => existing.busNumber == createdBus.busNumber);
+    _buses.add(createdBus);
     await _saveBuses();
     notifyListeners();
   }
