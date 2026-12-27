@@ -79,7 +79,7 @@ async fn road_route(
     }
 }
 
-fn haversine_km(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
+pub(super) fn haversine_km(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
     let radians = std::f64::consts::PI / 180.0;
     let (lat1, lon1, lat2, lon2) = (
         lat1 * radians,
@@ -268,7 +268,7 @@ pub(super) async fn student_prediction(
         .get("id")
         .and_then(Value::as_str)
         .ok_or_else(|| internal("authenticated user has no id"))?;
-    let pin = sqlx::query("SELECT b.id,b.bus_number,b.route_name,p.boarding_stop_id FROM pinned_buses p LEFT JOIN buses b ON (p.bus_id IS NOT NULL AND b.id=p.bus_id) OR (p.bus_id IS NULL AND b.bus_number=p.bus_number) WHERE p.user_id=$1 ORDER BY p.id LIMIT 1")
+    let pin = sqlx::query("SELECT b.id,b.bus_number,b.route_name FROM pinned_buses p LEFT JOIN buses b ON (p.bus_id IS NOT NULL AND b.id=p.bus_id) OR (p.bus_id IS NULL AND b.bus_number=p.bus_number) WHERE p.user_id=$1 ORDER BY p.id LIMIT 1")
         .bind(user_id).fetch_optional(&state.db).await.map_err(db_error)?;
     let Some(pin) = pin else {
         return Ok(Json(Value::Null));
@@ -292,18 +292,19 @@ pub(super) async fn student_prediction(
             .map_err(internal)?
             .unwrap_or(20.0),
     };
-    let custom =
-        sqlx::query("SELECT custom_boarding_lat,custom_boarding_lng FROM users WHERE id=$1")
-            .bind(user_id)
-            .fetch_one(&state.db)
-            .await
-            .map_err(db_error)?;
+    let custom = sqlx::query(
+        "SELECT boarding_stop_id,custom_boarding_lat,custom_boarding_lng FROM users WHERE id=$1",
+    )
+    .bind(user_id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(db_error)?;
     let custom_latitude: Option<f64> = custom.try_get("custom_boarding_lat").map_err(internal)?;
     let custom_longitude: Option<f64> = custom.try_get("custom_boarding_lng").map_err(internal)?;
     let boarding = match (custom_latitude, custom_longitude) {
         (Some(latitude), Some(longitude)) => Some((latitude, longitude)),
         _ => {
-            let stop_id: Option<i64> = pin.try_get("boarding_stop_id").map_err(internal)?;
+            let stop_id: Option<i64> = custom.try_get("boarding_stop_id").map_err(internal)?;
             if let Some(stop_id) = stop_id {
                 let stop = sqlx::query("SELECT latitude,longitude FROM bus_stops WHERE id=$1")
                     .bind(stop_id)
@@ -386,6 +387,79 @@ pub(super) async fn student_prediction(
         "arrival_time": (Utc::now() + chrono::Duration::minutes(eta)).to_rfc3339(),
         "is_to_college": current_phase == 1
     })))
+}
+
+pub(super) async fn boarding_confirmations(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    let user = current_user(&headers, &state).await?;
+    require_role(&user, &["student"])?;
+    let user_id = user["id"].as_str().unwrap_or_default();
+    let rows = sqlx::query("SELECT c.bus_id,b.bus_number,c.status,c.service_date::TEXT AS service_date FROM boarding_confirmations c JOIN buses b ON b.id=c.bus_id WHERE c.user_id=$1 AND c.service_date=(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::DATE ORDER BY c.created_at DESC")
+        .bind(user_id)
+        .fetch_all(&state.db)
+        .await
+        .map_err(db_error)?;
+    Ok(Json(Value::Array(
+        rows.iter().map(boarding_confirmation_json).collect(),
+    )))
+}
+
+pub(super) async fn confirm_boarding(
+    State(state): State<AppState>,
+    Path(bus_id): Path<i64>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> ApiResult<Json<Value>> {
+    let user = current_user(&headers, &state).await?;
+    require_role(&user, &["student"])?;
+    let status = body
+        .get("status")
+        .and_then(Value::as_str)
+        .filter(|status| matches!(*status, "boarded" | "missed"))
+        .ok_or_else(|| bad_request("status must be boarded or missed"))?;
+    let user_id = user["id"].as_str().unwrap_or_default();
+
+    let row = sqlx::query("UPDATE boarding_confirmations c SET status=$3,confirmed_at=CURRENT_TIMESTAMP FROM buses b WHERE c.user_id=$1 AND c.bus_id=$2 AND c.bus_id=b.id AND c.service_date=(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::DATE AND c.status='pending' RETURNING c.bus_id,b.bus_number,c.status,c.service_date::TEXT AS service_date")
+        .bind(user_id)
+        .bind(bus_id)
+        .bind(status)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(db_error)?;
+    if let Some(row) = row {
+        return Ok(Json(boarding_confirmation_json(&row)));
+    }
+
+    let existing = sqlx::query("SELECT c.bus_id,b.bus_number,c.status,c.service_date::TEXT AS service_date FROM boarding_confirmations c JOIN buses b ON b.id=c.bus_id WHERE c.user_id=$1 AND c.bus_id=$2 AND c.service_date=(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::DATE")
+        .bind(user_id)
+        .bind(bus_id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(db_error)?;
+    match existing {
+        Some(row) => {
+            let current_status: String = row.try_get("status").map_err(internal)?;
+            if current_status == status {
+                Ok(Json(boarding_confirmation_json(&row)))
+            } else {
+                Err(bad_request("Boarding status has already been confirmed"))
+            }
+        }
+        None => Err(not_found(
+            "No boarding confirmation is available for this bus today",
+        )),
+    }
+}
+
+fn boarding_confirmation_json(row: &sqlx::postgres::PgRow) -> Value {
+    json!({
+        "bus_id": row.try_get::<i64, _>("bus_id").unwrap_or_default(),
+        "bus_number": row.try_get::<Option<String>, _>("bus_number").unwrap_or(None),
+        "status": row.try_get::<String, _>("status").unwrap_or_else(|_| "pending".into()),
+        "service_date": row.try_get::<String, _>("service_date").unwrap_or_default()
+    })
 }
 
 #[cfg(test)]

@@ -82,3 +82,26 @@ class PredictionResponse {
     );
   }
 }
+
+class BoardingConfirmation {
+  final int busId;
+  final String busNumber;
+  final String status;
+  final String serviceDate;
+
+  const BoardingConfirmation({
+    required this.busId,
+    required this.busNumber,
+    required this.status,
+    required this.serviceDate,
+  });
+
+  factory BoardingConfirmation.fromJson(Map<String, dynamic> json) {
+    return BoardingConfirmation(
+      busId: (json['bus_id'] as num).toInt(),
+      busNumber: (json['bus_number'] ?? json['bus_id']).toString(),
+      status: (json['status'] ?? 'pending').toString(),
+      serviceDate: (json['service_date'] ?? '').toString(),
+    );
+  }
+}

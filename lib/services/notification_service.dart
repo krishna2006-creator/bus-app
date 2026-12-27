@@ -22,8 +22,11 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
 }
 
 class NotificationService extends ChangeNotifier {
-  static const _notificationsKey = 'notifications';
-  static const _badgeCountKey = 'badge_count';
+  static const _legacyNotificationsKey = 'notifications';
+  String get _userStorageKey => _currentUserId ?? 'guest';
+  String get _notificationsKey => 'notifications_$_userStorageKey';
+  String get _badgeCountKey => 'badge_count_$_userStorageKey';
+
   List<AppNotification> _notifications = [];
   int _badgeCount = 0;
   String? _currentUserId;
@@ -39,6 +42,8 @@ class NotificationService extends ChangeNotifier {
 
   Future<void> initialize(String? userId, String? authToken) async {
     _currentUserId = userId;
+    _notifications = [];
+    _badgeCount = 0;
     try {
       await _initLocalNotifications();
     } catch (e) {
@@ -51,22 +56,7 @@ class NotificationService extends ChangeNotifier {
       debugPrint('Failed to request notification permissions: $e');
     }
 
-    final prefs = await SharedPreferences.getInstance();
-    final jsonStr = prefs.getString(_notificationsKey);
-    if (jsonStr != null) {
-      try {
-        final List decoded = json.decode(jsonStr);
-        _notifications = decoded
-            .map((e) => AppNotification.fromJson(e as Map<String, dynamic>))
-            .toList();
-      } catch (e) {
-        debugPrint('Failed to load notifications: $e');
-      }
-    }
-
-    // Restore saved badge count and update app icon
-    _badgeCount = prefs.getInt(_badgeCountKey) ?? 0;
-    await _updateAppBadge();
+    await _loadSavedNotifications();
 
     try {
       await _initializeFirebaseMessaging();
@@ -254,6 +244,9 @@ class NotificationService extends ChangeNotifier {
     if (type.contains('stop_prediction') || type.contains('stop-prediction')) {
       return role == UserRole.student ? '/student/stop-prediction' : dashboard;
     }
+    if (type.contains('boarding_confirmation')) {
+      return role == UserRole.student ? '/student/stop-prediction' : dashboard;
+    }
     if (type.contains('location') ||
         type.contains('bus_arriv') ||
         type.contains('bus_approach') ||
@@ -376,6 +369,11 @@ class NotificationService extends ChangeNotifier {
       _channel!.stream.listen((message) async {
         try {
           final data = json.decode(message);
+          if (data['type'] == 'NOTIFICATION' &&
+              data['user_id']?.toString() != userId) {
+            debugPrint('Ignoring notification addressed to another user');
+            return;
+          }
           _messageController.add(data);
 
           if (data['type'] == 'NOTIFICATION') {
@@ -422,7 +420,11 @@ class NotificationService extends ChangeNotifier {
 
   Future<void> reconnectAfterLogin(String userId) async {
     try {
+      final previousUserId = _currentUserId;
       _currentUserId = userId;
+      if (previousUserId != userId) {
+        await _loadSavedNotifications();
+      }
       _channel?.sink.close();
       await Future.delayed(const Duration(milliseconds: 500));
       final token = await ApiService.getToken();
@@ -434,7 +436,43 @@ class NotificationService extends ChangeNotifier {
     }
   }
 
+  Future<void> _loadSavedNotifications() async {
+    _notifications = [];
+    _badgeCount = 0;
+    final userId = _currentUserId;
+    if (userId == null) {
+      await _updateAppBadge();
+      return;
+    }
+
+    final prefs = await SharedPreferences.getInstance();
+    final jsonStr = prefs.getString(_notificationsKey) ??
+        prefs.getString(_legacyNotificationsKey);
+    if (jsonStr != null) {
+      try {
+        final List decoded = json.decode(jsonStr);
+        _notifications = decoded
+            .map((e) => AppNotification.fromJson(e as Map<String, dynamic>))
+            .where((notification) => notification.userId == userId)
+            .toList();
+        await _save();
+      } catch (e) {
+        debugPrint('Failed to load notifications: $e');
+      }
+    }
+
+    _badgeCount =
+        _notifications.where((notification) => !notification.read).length;
+    await _updateAppBadge();
+    notifyListeners();
+  }
+
   Future<void> addNotification(AppNotification n) async {
+    if (_currentUserId == null || n.userId != _currentUserId) {
+      debugPrint('Ignoring notification addressed to another user');
+      return;
+    }
+
     final now = DateTime.now();
     final eventId = n.payload?['eventId']?.toString();
     if (_notifications.any((item) => item.id == n.id)) {

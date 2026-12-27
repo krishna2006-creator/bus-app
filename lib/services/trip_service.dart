@@ -8,6 +8,7 @@ class TripService extends ChangeNotifier {
   static const _tripsKey = 'trips';
   List<Trip> _trips = [];
   int _activeTripCount = 0;
+  bool _backendDataLoaded = false;
 
   List<Trip> get trips => _trips;
   List<Trip> get activeTrips =>
@@ -26,7 +27,7 @@ class TripService extends ChangeNotifier {
     await _fetchFromBackend();
 
     // Fallback to local storage
-    if (_trips.isEmpty) {
+    if (_trips.isEmpty && !_backendDataLoaded) {
       final prefs = await SharedPreferences.getInstance();
       final tripsJson = prefs.getString(_tripsKey);
       if (tripsJson != null) {
@@ -45,7 +46,11 @@ class TripService extends ChangeNotifier {
     try {
       final statsData = await ApiService.get('/admin/stats');
       if (statsData is Map<String, dynamic>) {
-        _activeTripCount = statsData['active_tracking_sessions'] ?? 0;
+        final activeTrips = statsData['active_trips'];
+        if (activeTrips is num) {
+          _activeTripCount = activeTrips.toInt();
+          _backendDataLoaded = true;
+        }
       }
     } catch (e) {
       debugPrint('Error fetching trip stats from backend: $e');
@@ -54,22 +59,24 @@ class TripService extends ChangeNotifier {
     try {
       final busesData = await ApiService.get('/admin/buses');
       if (busesData is List) {
-        _trips = busesData
-            .where((b) {
-              final status = b['status']?.toString().toLowerCase() ?? '';
-              return status == 'active' ||
-                  status == 'running' ||
-                  b['active_users'] > 0;
-            })
-            .map((b) => Trip(
-                  id: 'trip_${b['id']}',
-                  busNumber: b['bus_number']?.toString() ?? b['id'].toString(),
-                  driverName: b['driver_name']?.toString() ?? 'Unknown',
-                  startTime: DateTime.now(),
-                  status: TripStatus.active,
-                ))
-            .toList();
-        _activeTripCount = _trips.length;
+        _trips = busesData.where((b) {
+          return b is Map<String, dynamic> &&
+              b['location_sharing_active'] == true &&
+              b['live_location'] is Map<String, dynamic>;
+        }).map((b) {
+          final liveLocation = b['live_location'] as Map<String, dynamic>;
+          return Trip(
+            id: 'trip_${b['id']}',
+            busNumber: b['bus_number']?.toString() ?? b['id'].toString(),
+            driverName: b['driver_name']?.toString() ?? 'Unknown',
+            startTime: DateTime.tryParse(
+                  liveLocation['timestamp']?.toString() ?? '',
+                ) ??
+                DateTime.now(),
+            status: TripStatus.active,
+          );
+        }).toList();
+        _backendDataLoaded = true;
       }
     } catch (e) {
       debugPrint('Error fetching active trips from backend: $e');

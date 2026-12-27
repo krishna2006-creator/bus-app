@@ -12,6 +12,7 @@ import 'package:agni_college_bus_tracker/models/bus.dart';
 import 'package:agni_college_bus_tracker/config/app_config.dart';
 import 'package:agni_college_bus_tracker/services/location_service.dart';
 import 'package:agni_college_bus_tracker/services/api_service.dart';
+import 'package:agni_college_bus_tracker/widgets/animated_bus_marker_layer.dart';
 
 class TrackBusPage extends StatefulWidget {
   final Bus bus;
@@ -309,35 +310,18 @@ class _TrackBusPageState extends State<TrackBusPage> {
                       size: 40,
                     ),
                   ),
-                  // Bus live marker
-                  if (_busLocation != null)
-                    Marker(
-                      point: _busLocation!,
-                      width: 55,
-                      height: 55,
-                      child: Container(
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: Colors.white,
-                            width: 3.0,
-                          ),
-                          boxShadow: const [
-                            BoxShadow(
-                              color: Colors.black26,
-                              blurRadius: 6,
-                              offset: Offset(0, 3),
-                            ),
-                          ],
-                        ),
-                        child: CircleAvatar(
-                          backgroundColor: Colors.blue.shade50,
-                          backgroundImage: const AssetImage('assets/dog.png'),
-                        ),
-                      ),
-                    ),
                 ],
               ),
+              if (_busLocation != null)
+                AnimatedBusMarkerLayer(
+                  positions: [
+                    BusMarkerPosition(
+                      id: 'bus:${widget.bus.id}',
+                      point: _busLocation!,
+                      tooltip: 'Bus ${widget.bus.busNumber}',
+                    ),
+                  ],
+                ),
             ],
           ),
 

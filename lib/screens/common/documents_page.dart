@@ -31,10 +31,7 @@ class _DocumentsPageState extends State<DocumentsPage> {
     final fileService = context.watch<FileService>();
     final authService = context.watch<AuthService>();
     final user = authService.currentUser;
-    // Allow Admins, Staff, and Drivers to delete documents
-    final canDelete = user?.role == UserRole.admin ||
-        user?.role == UserRole.staff ||
-        user?.role == UserRole.driver;
+    final canDelete = user != null;
     final isAdmin = user?.role == UserRole.admin;
 
     final files = fileService.files;
@@ -76,14 +73,28 @@ class _DocumentsPageState extends State<DocumentsPage> {
                             ? const Text('(From server)')
                             : null,
                         onTap: () => fileService.openFile(context, file),
-                        trailing: canDelete
-                            ? IconButton(
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              icon: const Icon(Icons.download),
+                              tooltip: 'Download to this device',
+                              onPressed: () =>
+                                  _download(context, fileService, file),
+                            ),
+                            if (canDelete)
+                              IconButton(
                                 icon: const Icon(Icons.delete,
                                     color: AppColors.error),
-                                onPressed: () =>
-                                    _confirmDelete(context, fileService, file),
-                              )
-                            : null,
+                                tooltip: isAdmin
+                                    ? 'Delete for everyone'
+                                    : 'Remove from your account',
+                                onPressed: () => _confirmDelete(
+                                    context, fileService, file,
+                                    globally: isAdmin),
+                              ),
+                          ],
+                        ),
                       ),
                     );
                   },
@@ -108,31 +119,68 @@ class _DocumentsPageState extends State<DocumentsPage> {
     }
   }
 
-  void _confirmDelete(
-      BuildContext context, FileService fileService, UploadedFile file) {
-    showDialog(
+  Future<void> _download(
+      BuildContext context, FileService fileService, UploadedFile file) async {
+    try {
+      final savedFile = await fileService.downloadFile(file);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Downloaded to ${savedFile.path}')),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(e.toString().replaceFirst('Bad state: ', ''))));
+      }
+    }
+  }
+
+  Future<void> _confirmDelete(
+    BuildContext context,
+    FileService fileService,
+    UploadedFile file, {
+    required bool globally,
+  }) async {
+    final confirmed = await showDialog<bool>(
       context: context,
       builder: (BuildContext context) {
         return AlertDialog(
-          title: const Text('Confirm Delete'),
-          content: Text('Are you sure you want to delete ${file.name}?'),
+          title: Text(globally
+              ? 'Delete document for everyone?'
+              : 'Remove document from your account?'),
+          content: Text(globally
+              ? 'This will permanently delete ${file.name} for everyone.'
+              : 'This will remove ${file.name} only from your account. Other users will still see it.'),
           actions: <Widget>[
             TextButton(
               child: const Text('Cancel'),
               onPressed: () {
-                Navigator.of(context).pop();
+                Navigator.of(context).pop(false);
               },
             ),
             TextButton(
-              child: const Text('Delete', style: TextStyle(color: Colors.red)),
+              child: Text(
+                globally ? 'Delete for everyone' : 'Remove',
+                style: const TextStyle(color: Colors.red),
+              ),
               onPressed: () {
-                fileService.deleteFile(file.id);
-                Navigator.of(context).pop();
+                Navigator.of(context).pop(true);
               },
             ),
           ],
         );
       },
     );
+    if (confirmed != true) return;
+
+    try {
+      await fileService.deleteFile(file.id, globally: globally);
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(e.toString().replaceFirst('Bad state: ', ''))));
+      }
+    }
   }
 }

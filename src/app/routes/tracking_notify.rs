@@ -17,13 +17,30 @@ pub(super) async fn send_notification(
     headers: HeaderMap,
     Json(payload): Json<NotifyBody>,
 ) -> ApiResult<Json<Value>> {
-    require_role(&current_user(&headers, &state).await?, &["admin"])?;
+    let user = current_user(&headers, &state).await?;
+    require_role(&user, &["admin"])?;
     if payload.title.trim().is_empty()
         || payload.title.len() > 200
         || payload.body.trim().is_empty()
         || payload.body.len() > 2000
     {
         return Err(bad_request("title/body length is invalid"));
+    }
+    let sender_id = user["id"].as_str().unwrap_or_default();
+    let sender_device: bool = sqlx::query(
+        "SELECT EXISTS(SELECT 1 FROM device_tokens WHERE token=$1 AND user_id=$2) AS sender_device",
+    )
+    .bind(&payload.token)
+    .bind(sender_id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(db_error)?
+    .try_get("sender_device")
+    .map_err(internal)?;
+    if sender_device {
+        return Err(forbidden(
+            "Cannot send a notification to the sender's own device",
+        ));
     }
     let sound = payload.sound.as_deref().unwrap_or("default");
     let priority = payload.priority.as_deref().unwrap_or("high");
@@ -143,6 +160,16 @@ pub(super) async fn record_location(
             .await
             .map_err(db_error)?
     };
+    if entity_type == "bus" {
+        let bus_id = entity_id
+            .parse::<i64>()
+            .map_err(|_| internal("resolved bus id is invalid"))?;
+        super::notifications::notify_students_near_boarding_stop(
+            &state, bus_id, latitude, longitude,
+        )
+        .await
+        .map_err(db_error)?;
+    }
     let now = Utc::now().to_rfc3339();
     let response = json!({"id":row.try_get::<i64,_>("id").unwrap_or_default(),"entity_id":entity_id,"entity_type":entity_type,"bus_id":if entity_type=="bus" {entity_id.parse::<i64>().ok()} else {student_bus_id},"latitude":latitude,"longitude":longitude,"speed":speed,"bearing":bearing,"timestamp":now,"accuracy":accuracy});
     let event = json!({"type":"location_update","payload":response});
@@ -241,6 +268,11 @@ pub(super) async fn public_location(
             .execute(&state.db)
             .await
             .map_err(db_error)?;
+        super::notifications::notify_students_near_boarding_stop(
+            &state, bus_id, latitude, longitude,
+        )
+        .await
+        .map_err(db_error)?;
     }
     let payload = json!({"bus_id":bus_id,"bus_number":bus_number,"entity_id":entity_id,"entity_type":entity_type,"user_id":user["id"],"user_name":user["full_name"],"user_role":role(&user),"latitude":latitude,"longitude":longitude,"speed":speed,"timestamp":now});
     let _ = state

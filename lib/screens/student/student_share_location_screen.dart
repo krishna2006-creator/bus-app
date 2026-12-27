@@ -10,6 +10,7 @@ import 'package:agni_college_bus_tracker/models/bus.dart';
 import 'package:agni_college_bus_tracker/services/location_service.dart';
 import 'package:agni_college_bus_tracker/config/app_config.dart';
 import 'package:agni_college_bus_tracker/widgets/pop_scope.dart';
+import 'package:agni_college_bus_tracker/widgets/animated_bus_marker_layer.dart';
 
 /// Student Location Sharing Screen
 class StudentShareLocationScreen extends StatefulWidget {
@@ -275,11 +276,6 @@ class _StudentShareLocationScreenState
                         ),
                         MarkerLayer(
                           markers: [
-                            Marker(
-                              point: _currentPos!,
-                              child: const Icon(Icons.person_pin_circle,
-                                  color: Colors.blue, size: 40),
-                            ),
                             const Marker(
                               point: LatLng(
                                 AppConfig.collegeLatitude,
@@ -287,6 +283,17 @@ class _StudentShareLocationScreenState
                               ),
                               child: Icon(Icons.school,
                                   color: Colors.red, size: 40),
+                            ),
+                          ],
+                        ),
+                        AnimatedBusMarkerLayer(
+                          positions: [
+                            BusMarkerPosition(
+                              id: 'student-share:${widget.bus.id}',
+                              point: _currentPos!,
+                              tooltip:
+                                  'Bus ${widget.bus.busNumber} • Your shared location',
+                              color: Colors.blue,
                             ),
                           ],
                         ),

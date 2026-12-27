@@ -8,30 +8,32 @@ import 'package:http/http.dart' as http;
 import 'package:agni_college_bus_tracker/models/document.dart';
 import 'package:agni_college_bus_tracker/models/uploaded_file.dart';
 import 'package:agni_college_bus_tracker/models/user.dart';
-import 'package:agni_college_bus_tracker/services/notification_service.dart';
 import 'package:agni_college_bus_tracker/services/api_service.dart';
+import 'package:agni_college_bus_tracker/services/auth_service.dart';
 import 'package:go_router/go_router.dart';
 
 // File service for handling file operations
 class FileService extends ChangeNotifier {
   static const _filesKey = 'files';
 
+  final AuthService _authService;
   List<UploadedFile> _files = [];
   bool _isLoadingFromBackend = false;
 
-  FileService(NotificationService notificationService);
+  FileService(this._authService);
 
   List<UploadedFile> get files => _files;
   bool get isLoadingFromBackend => _isLoadingFromBackend;
+  String get _storageKey =>
+      '${_filesKey}_${_authService.currentUser?.id ?? 'anonymous'}';
 
   Future<void> initialize() async {
-    // First try to load from backend
-    await _syncDocumentsFromBackend();
+    _files = [];
+    final synced = await _syncDocumentsFromBackend();
 
-    // Only use local storage as fallback if backend returned no data
-    if (_files.isEmpty) {
+    if (!synced) {
       final prefs = await SharedPreferences.getInstance();
-      final filesJson = prefs.getStringList(_filesKey) ?? [];
+      final filesJson = prefs.getStringList(_storageKey) ?? [];
       if (filesJson.isNotEmpty) {
         _files =
             filesJson.map((f) => UploadedFile.fromJson(jsonDecode(f))).toList();
@@ -40,7 +42,7 @@ class FileService extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _syncDocumentsFromBackend() async {
+  Future<bool> _syncDocumentsFromBackend() async {
     try {
       _isLoadingFromBackend = true;
       notifyListeners();
@@ -64,13 +66,17 @@ class FileService extends ChangeNotifier {
         }).toList();
 
         await _saveFiles();
+        return true;
       }
+      debugPrint(
+          'Failed to sync documents: ${response.statusCode} - ${response.body}');
     } catch (e) {
       debugPrint('Error syncing documents from backend: $e');
     } finally {
       _isLoadingFromBackend = false;
       notifyListeners();
     }
+    return false;
   }
 
   DocumentType _parseDocumentType(String fileType) {
@@ -87,7 +93,7 @@ class FileService extends ChangeNotifier {
   Future<void> _saveFiles() async {
     final prefs = await SharedPreferences.getInstance();
     final filesJson = _files.map((f) => jsonEncode(f.toJson())).toList();
-    await prefs.setStringList(_filesKey, filesJson);
+    await prefs.setStringList(_storageKey, filesJson);
   }
 
   Future<void> _uploadFileToBackend(String filePath, String name) async {
@@ -193,7 +199,8 @@ class FileService extends ChangeNotifier {
         // Fallback: If static /uploads/ returns 404, try the /api/documents/{id}/file endpoint
         if (response.statusCode != 200 && file.id.isNotEmpty) {
           final downloadUrl = '${ApiService.baseUrl}/documents/${file.id}/file';
-          final fallbackResponse = await http.get(Uri.parse(downloadUrl), headers: headers);
+          final fallbackResponse =
+              await http.get(Uri.parse(downloadUrl), headers: headers);
           if (fallbackResponse.statusCode == 200) {
             response = fallbackResponse;
           }
@@ -240,34 +247,65 @@ class FileService extends ChangeNotifier {
     }
   }
 
+  Future<File> downloadFile(UploadedFile file) async {
+    final documentId = int.tryParse(file.id);
+    if (documentId == null) {
+      throw StateError('This document cannot be downloaded while offline.');
+    }
+
+    final headers = await ApiService.getHeaders();
+    var response = await http.get(
+      Uri.parse('${ApiService.baseUrl}/documents/$documentId/download'),
+      headers: headers,
+    );
+    if (response.statusCode != 200) {
+      response = await http.get(
+        Uri.parse('${ApiService.baseUrl}/documents/$documentId/file'),
+        headers: headers,
+      );
+    }
+    if (response.statusCode != 200) {
+      throw StateError('Download failed (${response.statusCode}).');
+    }
+
+    final safeName = file.name
+        .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1F]'), '_')
+        .trim()
+        .replaceAll(RegExp(r'^[. ]+|[. ]+$'), '');
+    final filename = safeName.isEmpty ? 'document-$documentId' : safeName;
+    final downloadsDirectory = Directory(
+        '${(await getApplicationDocumentsDirectory()).path}${Platform.pathSeparator}downloads');
+    await downloadsDirectory.create(recursive: true);
+    final downloadedFile = File(
+        '${downloadsDirectory.path}${Platform.pathSeparator}${documentId}_$filename');
+    await downloadedFile.writeAsBytes(response.bodyBytes, flush: true);
+    return downloadedFile;
+  }
+
   // Periodic sync - call this periodically from main app
   Future<void> refreshDocuments() async {
     await _syncDocumentsFromBackend();
   }
 
-  Future<void> deleteFile(String id) async {
-    try {
-      // Call backend API to delete document
-      try {
-        final response = await http.delete(
-          Uri.parse('${ApiService.baseUrl}/documents/$id'),
-          headers: await ApiService.getHeaders(),
-        );
-        if (response.statusCode == 200) {
-          debugPrint('Document deleted from backend successfully');
-        } else {
-          debugPrint(
-              'Backend delete failed: ${response.statusCode} - ${response.body}');
-        }
-      } catch (e) {
-        debugPrint('Error deleting from backend: $e');
-      }
-
-      _files.removeWhere((f) => f.id == id);
-      await _saveFiles();
-      notifyListeners();
-    } catch (e) {
-      debugPrint('Error deleting file: $e');
+  Future<void> deleteFile(String id, {required bool globally}) async {
+    final documentId = int.tryParse(id);
+    if (documentId == null) {
+      throw StateError('This document cannot be deleted while offline.');
     }
+    final deleted = globally
+        ? await ApiService.deleteDocument(documentId)
+        : await ApiService.dismissDocument(documentId);
+    if (!deleted) {
+      throw StateError('Could not delete the document. Please try again.');
+    }
+
+    _files.removeWhere((f) => f.id == id);
+    await _saveFiles();
+    notifyListeners();
+  }
+
+  void clearForLogout() {
+    _files = [];
+    notifyListeners();
   }
 }

@@ -2,6 +2,11 @@ use super::super::*;
 
 type WsQuery = HashMap<String, String>;
 
+fn notification_is_addressed_to(event: &Value, user_id: &str) -> bool {
+    event.get("type").and_then(Value::as_str) != Some("NOTIFICATION")
+        || event.get("user_id").and_then(Value::as_str) == Some(user_id)
+}
+
 async fn upgrade(
     ws: WebSocketUpgrade,
     token: Option<String>,
@@ -155,6 +160,9 @@ async fn upgrade(
                     }
                     event = receiver.recv() => {
                         let Ok(event) = event else { continue; };
+                        if !notification_is_addressed_to(&event, &user_id) {
+                            continue;
+                        }
                         if event.get("user_id").and_then(Value::as_str).is_some_and(|target| target != user_id) {
                             continue;
                         }
@@ -170,6 +178,31 @@ async fn upgrade(
             }
         })
         .into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notification_events_require_the_authenticated_recipient() {
+        assert!(notification_is_addressed_to(
+            &json!({"type":"NOTIFICATION","user_id":"admin-1"}),
+            "admin-1"
+        ));
+        assert!(!notification_is_addressed_to(
+            &json!({"type":"NOTIFICATION","user_id":"admin-1"}),
+            "admin-2"
+        ));
+        assert!(!notification_is_addressed_to(
+            &json!({"type":"NOTIFICATION"}),
+            "admin-1"
+        ));
+        assert!(notification_is_addressed_to(
+            &json!({"type":"LOCATION_UPDATE"}),
+            "admin-1"
+        ));
+    }
 }
 
 async fn bus_id_from_path(state: &AppState, key: &str) -> ApiResult<i64> {

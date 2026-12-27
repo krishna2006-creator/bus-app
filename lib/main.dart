@@ -106,9 +106,9 @@ void main() async {
   final locationService = LocationService();
   final notificationService = NotificationService();
   final liveTrackingService = LiveTrackingService();
-  final announcementService = AnnouncementService(notificationService);
+  final announcementService = AnnouncementService(authService);
   final requestService = RequestService(notificationService);
-  final fileService = FileService(notificationService);
+  final fileService = FileService(authService);
   final tripService = TripService();
   final feedbackService = FeedbackService(authService);
   final stopPredictionProvider = StopPredictionProvider();
@@ -154,6 +154,8 @@ void main() async {
   authService.setLogoutCallback(() async {
     debugPrint('🚌 Main: Logout - stopping monitoring');
     pinnedBusMonitorService.stopMonitoring();
+    announcementService.clearForLogout();
+    fileService.clearForLogout();
   });
 
   // CRITICAL FIX: Single merged post-login callback. The old code registered
@@ -167,6 +169,10 @@ void main() async {
     } catch (e) {
       debugPrint('⚠️ Main: notification reconnect failed: $e');
     }
+    await Future.wait([
+      announcementService.initialize(),
+      fileService.initialize(),
+    ]);
     await Future.delayed(const Duration(milliseconds: 500));
     if (authService.currentUser != null) {
       debugPrint(
@@ -290,8 +296,7 @@ class MyApp extends StatelessWidget {
             GoRoute(
               path: '/',
               name: 'home',
-              pageBuilder: (context, state) =>
-                  MaterialPage(child: HomePage()),
+              pageBuilder: (context, state) => MaterialPage(child: HomePage()),
             ),
             GoRoute(
               path: '/login',

@@ -11,6 +11,7 @@ import 'package:agni_college_bus_tracker/services/announcement_service.dart';
 import 'package:agni_college_bus_tracker/services/notification_service.dart';
 import 'package:agni_college_bus_tracker/config/app_config.dart';
 import 'package:agni_college_bus_tracker/models/user.dart';
+import 'package:agni_college_bus_tracker/widgets/animated_bus_marker_layer.dart';
 
 class StudentDashboard extends StatefulWidget {
   const StudentDashboard({super.key});
@@ -415,14 +416,20 @@ class _StudentDashboardState extends State<StudentDashboard> {
                         point: selectedStop.location,
                         child: const Icon(Icons.location_on,
                             color: Colors.blue, size: 35)),
-                  if (provider.liveBusLocation != null)
-                    Marker(
-                      point: LatLng(provider.liveBusLocation!.latitude,
-                          provider.liveBusLocation!.longitude),
-                      child:
-                          Image.asset('assets/dog.png', width: 30, height: 30),
-                    ),
                 ]),
+                if (provider.liveBusLocation != null)
+                  AnimatedBusMarkerLayer(
+                    positions: [
+                      BusMarkerPosition(
+                        id: 'dashboard:${provider.liveBusLocation!.busNumber}',
+                        point: LatLng(
+                          provider.liveBusLocation!.latitude,
+                          provider.liveBusLocation!.longitude,
+                        ),
+                        tooltip: 'Bus ${provider.liveBusLocation!.busNumber}',
+                      ),
+                    ],
+                  ),
               ],
             ),
           ),

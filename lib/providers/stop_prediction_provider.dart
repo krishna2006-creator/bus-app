@@ -11,6 +11,8 @@ import 'package:agni_college_bus_tracker/models/prediction_models.dart';
 import 'package:agni_college_bus_tracker/models/bus_location.dart';
 import 'package:agni_college_bus_tracker/models/user.dart';
 import 'package:agni_college_bus_tracker/services/api_service.dart';
+import 'package:agni_college_bus_tracker/services/distance_calculator.dart'
+    as distance;
 import 'package:agni_college_bus_tracker/services/live_tracking_service.dart';
 
 class StopPredictionProvider with ChangeNotifier {
@@ -24,7 +26,10 @@ class StopPredictionProvider with ChangeNotifier {
   BusStop? _previewStop;
   List<PredictionResponse> _predictions = [];
   PredictionResponse? _prediction;
+  List<BoardingConfirmation> _boardingConfirmations = [];
   BusLocation? _liveBusLocation;
+  List<LatLng> _fallbackRoutePoints = [];
+  String? _routeFallbackRequestKey;
   List<BusStop> _searchResults = [];
   List<BusStop> _allStops = [];
   bool _isLoading = false;
@@ -49,7 +54,37 @@ class StopPredictionProvider with ChangeNotifier {
   BusStop? get previewStop => _previewStop;
   List<PredictionResponse> get predictions => _predictions;
   PredictionResponse? get prediction => _prediction;
+  List<BoardingConfirmation> get boardingConfirmations =>
+      _boardingConfirmations;
+  BoardingConfirmation? get currentBoardingConfirmation {
+    final prediction = _prediction;
+    if (prediction != null) {
+      for (final confirmation in _boardingConfirmations) {
+        if (confirmation.busId == prediction.busId &&
+            confirmation.status == 'pending') {
+          return confirmation;
+        }
+      }
+    }
+    for (final confirmation in _boardingConfirmations) {
+      if (confirmation.status == 'pending') return confirmation;
+    }
+    if (prediction != null) {
+      for (final confirmation in _boardingConfirmations) {
+        if (confirmation.busId == prediction.busId) return confirmation;
+      }
+    }
+    return _boardingConfirmations.isEmpty ? null : _boardingConfirmations.first;
+  }
+
   BusLocation? get liveBusLocation => _liveBusLocation;
+  List<LatLng> get routePoints {
+    final predictionPoints = _prediction?.routePoints ?? const <LatLng>[];
+    return predictionPoints.length > 1
+        ? predictionPoints
+        : _fallbackRoutePoints;
+  }
+
   List<BusStop> get searchResults => _searchResults;
   List<BusStop> get allStops => _allStops;
   bool get isLoading => _isLoading;
@@ -200,6 +235,7 @@ class StopPredictionProvider with ChangeNotifier {
     _predictions = [];
     _prediction = null;
     _liveBusLocation = null;
+    _clearRouteFallback();
     _searchResults = List.from(_allStops);
     _error = null;
     _predictionNotice = null;
@@ -266,6 +302,10 @@ class StopPredictionProvider with ChangeNotifier {
             final messageType = (data['type'] as String? ?? '').toUpperCase();
             if (messageType == 'PREDICTION_UPDATE') {
               _prediction = PredictionResponse.fromJson(data['payload']);
+              _prepareFallbackRoute();
+              if (_prediction!.routePoints.length < 2) {
+                unawaited(_loadFallbackRoute());
+              }
               // Update live tracking data from prediction
               _busDistanceKm = _prediction?.distanceKm ?? 0;
               _busEtaMinutes = _prediction?.etaMinutes ?? 0;
@@ -305,6 +345,7 @@ class StopPredictionProvider with ChangeNotifier {
                 userType: UserRole.driver,
                 isSharedByStudent: false,
               );
+              unawaited(_loadFallbackRoute());
 
               // Update live tracking data
               _busSpeedKmh = _liveBusLocation!.speed;
@@ -440,6 +481,7 @@ class StopPredictionProvider with ChangeNotifier {
     _predictions = [];
     _prediction = null;
     _liveBusLocation = null;
+    _clearRouteFallback();
     _isBusLive = false;
     _busDistanceKm = 0;
     _busSpeedKmh = 0;
@@ -492,6 +534,7 @@ class StopPredictionProvider with ChangeNotifier {
     _previewStop = null;
     _predictions = [];
     _prediction = null;
+    _clearRouteFallback();
     _searchResults = List.from(_allStops);
     _liveBusLocation = null;
     _error = null;
@@ -507,6 +550,30 @@ class StopPredictionProvider with ChangeNotifier {
   Future<void> refreshPredictions() async {
     if (_selectedStop == null) return;
     await _fetchPredictionsForStop(_selectedStop!.id);
+  }
+
+  Future<void> refreshBoardingConfirmations() async {
+    try {
+      final data = await ApiService.getBoardingConfirmations();
+      _boardingConfirmations = data
+          .map((item) =>
+              BoardingConfirmation.fromJson(item as Map<String, dynamic>))
+          .toList();
+      notifyListeners();
+    } catch (e) {
+      debugPrint('Unable to refresh boarding confirmations: $e');
+    }
+  }
+
+  Future<void> confirmBoarding(int busId, String status) async {
+    final data = await ApiService.confirmBoarding(busId, status);
+    final confirmation = BoardingConfirmation.fromJson(data);
+    _boardingConfirmations = [
+      for (final existing in _boardingConfirmations)
+        if (existing.busId != confirmation.busId) existing,
+      confirmation,
+    ];
+    notifyListeners();
   }
 
   void _startPredictionPolling(int stopId) {
@@ -533,6 +600,7 @@ class StopPredictionProvider with ChangeNotifier {
       if (normalizedPinned.isEmpty) {
         _predictions = [];
         _prediction = null;
+        _clearRouteFallback();
         _isBusLive = false;
         _busDistanceKm = 0;
         _busEtaMinutes = 0;
@@ -569,6 +637,10 @@ class StopPredictionProvider with ChangeNotifier {
 
         if (_predictions.isNotEmpty) {
           _prediction = _predictions.first;
+          _prepareFallbackRoute();
+          if (_prediction!.routePoints.length < 2) {
+            unawaited(_loadFallbackRoute());
+          }
           _busDistanceKm = _prediction!.distanceKm;
           _busEtaMinutes = _prediction!.etaMinutes;
           _busStatus = _prediction!.status;
@@ -576,6 +648,7 @@ class StopPredictionProvider with ChangeNotifier {
           _predictionNotice = null;
         } else {
           _prediction = null;
+          _clearRouteFallback();
           _isBusLive = false;
           _busDistanceKm = 0;
           _busSpeedKmh = 0;
@@ -589,6 +662,7 @@ class StopPredictionProvider with ChangeNotifier {
             'Prediction request failed: ${response.statusCode} ${response.body}');
         _predictions = [];
         _prediction = null;
+        _clearRouteFallback();
         _isBusLive = false;
         _busDistanceKm = 0;
         _busSpeedKmh = 0;
@@ -600,6 +674,7 @@ class StopPredictionProvider with ChangeNotifier {
       debugPrint("Error fetching predictions for stop $stopId: $e");
       if (_prediction == null) {
         _predictions = [];
+        _clearRouteFallback();
         _isBusLive = false;
         _busDistanceKm = 0;
         _busSpeedKmh = 0;
@@ -612,6 +687,68 @@ class StopPredictionProvider with ChangeNotifier {
       _isFetchingPredictions = false;
       _isLoading = false;
       notifyListeners();
+      unawaited(refreshBoardingConfirmations());
+    }
+  }
+
+  void _clearRouteFallback() {
+    _fallbackRoutePoints = [];
+    _routeFallbackRequestKey = null;
+  }
+
+  void _prepareFallbackRoute() {
+    final prediction = _prediction;
+    if (prediction == null || prediction.routePoints.length > 1) {
+      _clearRouteFallback();
+      return;
+    }
+
+    final prefix = '${prediction.busId}:${_selectedStop?.id}:';
+    if (_routeFallbackRequestKey != null &&
+        !_routeFallbackRequestKey!.startsWith(prefix)) {
+      _clearRouteFallback();
+    }
+  }
+
+  String? _fallbackRouteKey() {
+    final stop = _selectedStop;
+    final prediction = _prediction;
+    final location = _liveBusLocation;
+    if (stop == null ||
+        prediction == null ||
+        prediction.routePoints.length > 1 ||
+        location == null ||
+        location.busNumber != prediction.busId.toString()) {
+      return null;
+    }
+
+    return '${prediction.busId}:${stop.id}:'
+        '${(location.latitude * 1000).round()}:'
+        '${(location.longitude * 1000).round()}';
+  }
+
+  Future<void> _loadFallbackRoute() async {
+    final key = _fallbackRouteKey();
+    if (key == null || key == _routeFallbackRequestKey) return;
+    _routeFallbackRequestKey = key;
+
+    final stop = _selectedStop!;
+    final location = _liveBusLocation!;
+    try {
+      final points = await distance.DistanceCalculator.getRoutePolyline(
+        location.latitude,
+        location.longitude,
+        stop.location.latitude,
+        stop.location.longitude,
+      );
+      if (points.length < 2 || _fallbackRouteKey() != key) return;
+
+      _fallbackRoutePoints = points
+          .map((point) => LatLng(point.latitude, point.longitude))
+          .toList();
+      notifyListeners();
+    } catch (e) {
+      debugPrint('Unable to load stop-prediction road route: $e');
     }
   }
 

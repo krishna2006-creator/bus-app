@@ -5,6 +5,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:go_router/go_router.dart';
 import 'package:agni_college_bus_tracker/config/app_config.dart';
 import '../../services/api_service.dart';
+import '../../widgets/animated_bus_marker_layer.dart';
 
 class OpenStreetMapScreen extends StatefulWidget {
   final double latitude;
@@ -43,9 +44,9 @@ class _OpenStreetMapScreenState extends State<OpenStreetMapScreen>
   bool _hasReachedPickup = false;
   bool _isSelectingPickup = true; // Track if user is in selection mode
 
-    // Agni College of Technology, Thalambur, Chennai
-    final LatLng _collegeLocation = const LatLng(
-        AppConfig.collegeLatitude, AppConfig.collegeLongitude);
+  // Agni College of Technology, Thalambur, Chennai
+  final LatLng _collegeLocation =
+      const LatLng(AppConfig.collegeLatitude, AppConfig.collegeLongitude);
 
   @override
   void initState() {
@@ -273,11 +274,9 @@ class _OpenStreetMapScreenState extends State<OpenStreetMapScreen>
                     point: _currentBusPosition,
                     width: 50,
                     height: 50,
-                    // Use the custom bus marker icon as required
-                    child: const Icon(
-                      Icons.directions_bus,
+                    child: const BusMarkerVisual(
+                      bearing: 0,
                       color: Colors.indigo,
-                      size: 32,
                     ),
                   ),
                   // User Pickup Marker

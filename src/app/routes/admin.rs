@@ -163,7 +163,7 @@ pub(super) async fn admin_buses(
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
     require_role(&current_user(&headers, &state).await?, &["admin"])?;
-    let rows = sqlx::query("SELECT b.id,b.driver_id,b.location_sharing_active,u.full_name,l.latitude,l.longitude,l.speed,l.bearing,CAST(l.timestamp AS TEXT) AS timestamp FROM buses b LEFT JOIN users u ON u.id=b.driver_id LEFT JOIN LATERAL (SELECT latitude,longitude,speed,bearing,timestamp FROM live_locations WHERE entity_type='bus' AND entity_id=b.id::TEXT ORDER BY timestamp DESC,id DESC LIMIT 1) l ON TRUE ORDER BY b.id")
+    let rows = sqlx::query("SELECT b.id,b.driver_id,b.location_sharing_active,u.full_name,l.latitude,l.longitude,l.speed,l.bearing,CAST(l.timestamp AS TEXT) AS timestamp FROM buses b LEFT JOIN users u ON u.id=b.driver_id LEFT JOIN LATERAL (SELECT latitude,longitude,speed,bearing,timestamp FROM live_locations WHERE entity_type='bus' AND entity_id=b.id::TEXT AND timestamp>=CURRENT_TIMESTAMP-INTERVAL '10 minutes' ORDER BY timestamp DESC,id DESC LIMIT 1) l ON b.location_sharing_active=TRUE ORDER BY b.id")
         .fetch_all(&state.db)
         .await
         .map_err(db_error)?;
@@ -228,13 +228,14 @@ pub(super) async fn admin_stats(
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
     require_role(&current_user(&headers, &state).await?, &["admin"])?;
-    let row = sqlx::query("SELECT (SELECT COUNT(*) FROM buses) AS total_buses,(SELECT COUNT(*) FROM buses b WHERE b.location_sharing_active=TRUE AND EXISTS(SELECT 1 FROM live_locations l WHERE l.entity_type='bus' AND l.entity_id=b.id::TEXT AND l.timestamp>=CURRENT_TIMESTAMP-INTERVAL '10 minutes')) AS active_buses,(SELECT COUNT(*) FROM users) AS total_users,(SELECT COUNT(*) FROM users WHERE LOWER(role)='student') AS total_students,(SELECT COUNT(*) FROM users WHERE LOWER(role)='driver') AS total_drivers,(SELECT COUNT(*) FROM users WHERE LOWER(role)='staff') AS total_staff,(SELECT COUNT(*) FROM tracking_sessions WHERE end_time IS NULL) AS active_tracking_sessions,(SELECT COUNT(*) FROM requests WHERE status='pending') AS pending_requests")
+    let row = sqlx::query("SELECT (SELECT COUNT(*) FROM buses) AS total_buses,(SELECT COUNT(DISTINCT b.id) FROM buses b WHERE EXISTS(SELECT 1 FROM live_locations l WHERE l.timestamp>=CURRENT_TIMESTAMP-INTERVAL '10 minutes' AND ((l.entity_type='bus' AND l.entity_id=b.id::TEXT AND b.location_sharing_active=TRUE) OR (l.entity_type='student' AND l.bus_id=b.id)))) AS active_buses,(SELECT COUNT(DISTINCT b.id) FROM buses b WHERE EXISTS(SELECT 1 FROM live_locations l WHERE l.timestamp>=CURRENT_TIMESTAMP-INTERVAL '10 minutes' AND ((l.entity_type='bus' AND l.entity_id=b.id::TEXT AND b.location_sharing_active=TRUE) OR (l.entity_type='student' AND l.bus_id=b.id)))) AS active_trips,(SELECT COUNT(*) FROM users) AS total_users,(SELECT COUNT(*) FROM users WHERE LOWER(role)='student') AS total_students,(SELECT COUNT(*) FROM users WHERE LOWER(role)='driver') AS total_drivers,(SELECT COUNT(*) FROM users WHERE LOWER(role)='staff') AS total_staff,(SELECT COUNT(*) FROM tracking_sessions WHERE end_time IS NULL) AS active_tracking_sessions,(SELECT COUNT(*) FROM requests WHERE status='pending') AS pending_requests")
         .fetch_one(&state.db)
         .await
         .map_err(db_error)?;
     Ok(Json(json!({
         "total_buses": row.try_get::<i64,_>("total_buses").map_err(internal)?,
         "active_buses": row.try_get::<i64,_>("active_buses").map_err(internal)?,
+        "active_trips": row.try_get::<i64,_>("active_trips").map_err(internal)?,
         "total_users": row.try_get::<i64,_>("total_users").map_err(internal)?,
         "total_students": row.try_get::<i64,_>("total_students").map_err(internal)?,
         "total_drivers": row.try_get::<i64,_>("total_drivers").map_err(internal)?,
@@ -248,7 +249,7 @@ pub(super) async fn delete_announcement(
     Path(id): Path<i64>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
-    require_role(&current_user(&headers, &state).await?, &["admin", "staff"])?;
+    require_role(&current_user(&headers, &state).await?, &["admin"])?;
     let result = sqlx::query("DELETE FROM announcements WHERE id=$1")
         .bind(id)
         .execute(&state.db)

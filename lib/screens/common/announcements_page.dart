@@ -166,6 +166,7 @@ class _AnnouncementsPageState extends State<AnnouncementsPage> {
     final announcementService = context.watch<AnnouncementService>();
     final authService = context.watch<AuthService>();
     final userRole = authService.currentUser?.role ?? UserRole.student;
+    final isAdmin = userRole == UserRole.admin;
 
     final items = announcementService.getAnnouncementsForRole(userRole);
 
@@ -245,33 +246,60 @@ class _AnnouncementsPageState extends State<AnnouncementsPage> {
                               ?.withColor(AppColors.info)),
                     ),
                     const SizedBox(width: AppSpacing.sm),
-                    IconButton(
-                      icon: const Icon(Icons.delete, color: AppColors.error),
-                      onPressed: () async {
-                        final confirmed = await showDialog<bool>(
-                              context: context,
-                              builder: (ctx) => AlertDialog(
-                                title: const Text('Delete announcement?'),
-                                content: const Text(
-                                    'This will remove the announcement permanently.'),
-                                actions: [
-                                  TextButton(
-                                      onPressed: () =>
-                                          Navigator.pop(ctx, false),
-                                      child: const Text('Cancel')),
-                                  TextButton(
-                                      onPressed: () => Navigator.pop(ctx, true),
-                                      child: const Text('Delete')),
-                                ],
-                              ),
-                            ) ??
-                            false;
+                    if (authService.currentUser != null)
+                      IconButton(
+                        icon: const Icon(Icons.delete, color: AppColors.error),
+                        tooltip: isAdmin
+                            ? 'Delete for everyone'
+                            : 'Remove from your account',
+                        onPressed: () async {
+                          final confirmed = await showDialog<bool>(
+                                context: context,
+                                builder: (ctx) => AlertDialog(
+                                  title: Text(isAdmin
+                                      ? 'Delete announcement for everyone?'
+                                      : 'Remove announcement from your account?'),
+                                  content: Text(isAdmin
+                                      ? 'This will permanently delete this announcement for everyone.'
+                                      : 'This will remove this announcement only from your account. Other users will still see it.'),
+                                  actions: [
+                                    TextButton(
+                                        onPressed: () =>
+                                            Navigator.pop(ctx, false),
+                                        child: const Text('Cancel')),
+                                    TextButton(
+                                        onPressed: () =>
+                                            Navigator.pop(ctx, true),
+                                        child: Text(isAdmin
+                                            ? 'Delete for everyone'
+                                            : 'Remove')),
+                                  ],
+                                ),
+                              ) ??
+                              false;
 
-                        if (confirmed) {
-                          await announcementService.deleteAnnouncement(a.id);
-                        }
-                      },
-                    ),
+                          if (confirmed) {
+                            try {
+                              await announcementService.deleteAnnouncement(
+                                a.id,
+                                globally: isAdmin,
+                              );
+                            } catch (e) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      e
+                                          .toString()
+                                          .replaceFirst('Bad state: ', ''),
+                                    ),
+                                  ),
+                                );
+                              }
+                            }
+                          }
+                        },
+                      ),
                   ],
                 ),
                 const SizedBox(height: AppSpacing.xs),

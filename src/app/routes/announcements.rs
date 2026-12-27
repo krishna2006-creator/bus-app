@@ -5,7 +5,7 @@ pub(super) async fn announcements(
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
     let user = current_user(&headers, &state).await?;
-    let rows = sqlx::query("SELECT a.id,a.title,a.message,a.target_role,a.priority,CAST(a.expires_at AS TEXT) AS expires_at,a.created_by_user_id,CAST(a.created_at AS TEXT) AS created_at FROM announcements a WHERE (LOWER(a.target_role)=$1 OR LOWER(a.target_role)='all') AND (a.expires_at IS NULL OR a.expires_at>CURRENT_TIMESTAMP) AND NOT EXISTS (SELECT 1 FROM user_dismissed_items d WHERE d.user_id=$2 AND d.item_type='announcement' AND d.item_id=a.id) ORDER BY a.created_at DESC")
+    let rows = sqlx::query("SELECT a.id,a.title,a.message,a.target_role,a.priority,CAST(a.expires_at AS TEXT) AS expires_at,a.created_by_user_id,CAST(a.created_at AS TEXT) AS created_at FROM announcements a WHERE ((LOWER(a.target_role)=$1 OR LOWER(a.target_role)='all') OR a.created_by_user_id=$2) AND (a.expires_at IS NULL OR a.expires_at>CURRENT_TIMESTAMP) AND NOT EXISTS (SELECT 1 FROM user_dismissed_items d WHERE d.user_id=$2 AND d.item_type='announcement' AND d.item_id=a.id) ORDER BY a.created_at DESC")
         .bind(role(&user)).bind(user["id"].as_str().unwrap_or_default()).fetch_all(&state.db).await.map_err(db_error)?;
     Ok(Json(Value::Array(
         rows.iter().map(announcement_json).collect(),

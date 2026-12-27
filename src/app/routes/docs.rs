@@ -37,6 +37,13 @@ const ENDPOINTS: &[(&str, &str, bool, bool)] = &[
     ("/students/me/boarding_stop", "get", true, false),
     ("/students/me/boarding_stop", "put", true, true),
     ("/students/me/boarding_stop/{id}", "put", true, true),
+    ("/students/me/boarding-confirmations", "get", true, false),
+    (
+        "/students/me/boarding-confirmations/{bus_id}",
+        "post",
+        true,
+        true,
+    ),
     ("/students/me/predictions", "get", true, false),
     ("/students/pin-bus", "post", true, true),
     ("/students/unpin-bus", "post", true, true),

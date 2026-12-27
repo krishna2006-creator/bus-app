@@ -10,6 +10,7 @@ import 'package:agni_college_bus_tracker/models/user.dart';
 import 'package:agni_college_bus_tracker/services/location_service.dart';
 import 'package:agni_college_bus_tracker/services/auth_service.dart';
 import 'package:agni_college_bus_tracker/services/api_service.dart';
+import 'package:agni_college_bus_tracker/widgets/animated_bus_marker_layer.dart';
 
 class DriverShareLocationPage extends StatefulWidget {
   const DriverShareLocationPage({super.key});
@@ -115,7 +116,7 @@ class _DriverShareLocationPageState extends State<DriverShareLocationPage> {
 
     // Update locally
     locService.updateLocation(loc);
-    
+
     // Push to server
     try {
       await ApiService.postPublicLocation(
@@ -159,16 +160,17 @@ class _DriverShareLocationPageState extends State<DriverShareLocationPage> {
             urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
             userAgentPackageName: 'com.busappvictory.app',
           ),
-          MarkerLayer(
-            markers: [
-              if (_currentPos != null)
-                Marker(
-                  point: _currentPos!,
-                  width: 45,
-                  height: 45,
-                  child: Image.asset('assets/dog.png'),
-                ),
-            ],
+          AnimatedBusMarkerLayer(
+            positions: _currentPos == null
+                ? const []
+                : [
+                    BusMarkerPosition(
+                      id: 'driver-bus:$busNumber',
+                      point: _currentPos!,
+                      tooltip: 'Bus $busNumber',
+                      color: Colors.indigo,
+                    ),
+                  ],
           ),
         ],
       ),

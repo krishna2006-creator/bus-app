@@ -51,7 +51,7 @@ pub(super) async fn create_request(
     super::notifications::notify_role(
         &state,
         "admin",
-        None,
+        user.get("id").and_then(Value::as_str),
         "New Student Request",
         &format!(
             "{} has submitted a {request_type} request.",
@@ -100,7 +100,8 @@ pub(super) async fn update_request_status(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> ApiResult<Json<Value>> {
-    require_role(&current_user(&headers, &state).await?, &["admin"])?;
+    let user = current_user(&headers, &state).await?;
+    require_role(&user, &["admin"])?;
     let status = body
         .get("status")
         .and_then(Value::as_str)
@@ -111,21 +112,23 @@ pub(super) async fn update_request_status(
         return Err(not_found("Request not found"));
     };
     let user_id: String = row.try_get("user_id").map_err(internal)?;
-    super::notifications::notify_user(
-        &state,
-        &user_id,
-        "Request Status Updated",
-        &format!("Your request has been {status}."),
-        "request_status",
-        json!({
-            "request_id": id,
-            "status": status,
-            "notificationType": "request",
-            "targetScreen": "/student/my-requests",
-            "entityId": id.to_string()
-        }),
-    )
-    .await;
+    if user.get("id").and_then(Value::as_str) != Some(user_id.as_str()) {
+        super::notifications::notify_user(
+            &state,
+            &user_id,
+            "Request Status Updated",
+            &format!("Your request has been {status}."),
+            "request_status",
+            json!({
+                "request_id": id,
+                "status": status,
+                "notificationType": "request",
+                "targetScreen": "/student/my-requests",
+                "entityId": id.to_string()
+            }),
+        )
+        .await;
+    }
     Ok(Json(
         json!({"status":"success","message":format!("Request {status}")}),
     ))

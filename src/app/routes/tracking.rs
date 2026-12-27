@@ -189,7 +189,7 @@ pub(super) async fn active_locations(
             .await
             .map_err(db_error)?
     } else {
-        sqlx::query("SELECT DISTINCT ON (COALESCE(sb.bus_number,b.bus_number,l.entity_id)) l.id,l.entity_id,l.entity_type,l.latitude,l.longitude,l.speed,l.bearing,CAST(l.timestamp AS TEXT) AS timestamp,l.accuracy,COALESCE(sb.bus_number,b.bus_number,l.entity_id) AS bus_number FROM live_locations l LEFT JOIN buses b ON l.entity_type='bus' AND b.id::TEXT=l.entity_id LEFT JOIN buses sb ON l.entity_type='student' AND l.bus_id=sb.id WHERE l.timestamp>=CURRENT_TIMESTAMP-INTERVAL '10 minutes' AND (l.entity_type='bus' OR (l.entity_type='student' AND sb.id IS NOT NULL)) ORDER BY COALESCE(sb.bus_number,b.bus_number,l.entity_id),l.timestamp DESC,l.id DESC")
+        sqlx::query("SELECT DISTINCT ON (COALESCE(sb.bus_number,b.bus_number,l.entity_id)) l.id,l.entity_id,l.entity_type,l.latitude,l.longitude,l.speed,l.bearing,CAST(l.timestamp AS TEXT) AS timestamp,l.accuracy,COALESCE(sb.bus_number,b.bus_number,l.entity_id) AS bus_number FROM live_locations l LEFT JOIN buses b ON l.entity_type='bus' AND b.id::TEXT=l.entity_id LEFT JOIN buses sb ON l.entity_type='student' AND l.bus_id=sb.id WHERE l.timestamp>=CURRENT_TIMESTAMP-INTERVAL '10 minutes' AND ((l.entity_type='bus' AND b.location_sharing_active=TRUE) OR (l.entity_type='student' AND sb.id IS NOT NULL)) ORDER BY COALESCE(sb.bus_number,b.bus_number,l.entity_id),l.timestamp DESC,l.id DESC")
             .fetch_all(&state.db)
             .await
             .map_err(db_error)?

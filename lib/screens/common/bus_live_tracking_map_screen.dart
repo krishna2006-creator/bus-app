@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:agni_college_bus_tracker/config/app_config.dart';
 import 'package:agni_college_bus_tracker/models/bus.dart';
 import 'package:agni_college_bus_tracker/services/location_service.dart';
+import 'package:agni_college_bus_tracker/widgets/animated_bus_marker_layer.dart';
 
 /// Full-screen live tracking map for a specific bus
 class BusLiveTrackingMapScreen extends StatefulWidget {
@@ -92,41 +93,19 @@ class _BusLiveTrackingMapScreenState extends State<BusLiveTrackingMapScreen> {
                       ],
                     ),
                   ),
-                  // Bus location
-                  if (busLocation != null)
-                    Marker(
-                      point:
-                          LatLng(busLocation.latitude, busLocation.longitude),
-                      width: 60,
-                      height: 60,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            decoration: BoxDecoration(
-                              color: Colors.blue,
-                              shape: BoxShape.circle,
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.blue.withValues(alpha: 0.5),
-                                  blurRadius: 10,
-                                  spreadRadius: 2,
-                                ),
-                              ],
-                            ),
-                            padding: const EdgeInsets.all(8),
-                            child: const Icon(Icons.directions_bus,
-                                color: Colors.white, size: 28),
-                          ),
-                          const Text('Bus',
-                              style:
-                                  TextStyle(fontSize: 10, color: Colors.blue),
-                              textAlign: TextAlign.center),
-                        ],
-                      ),
-                    ),
                 ],
               ),
+              if (busLocation != null)
+                AnimatedBusMarkerLayer(
+                  positions: [
+                    BusMarkerPosition(
+                      id: 'bus:${widget.bus.id}',
+                      point:
+                          LatLng(busLocation.latitude, busLocation.longitude),
+                      tooltip: 'Bus ${widget.bus.busNumber}',
+                    ),
+                  ],
+                ),
             ],
           ),
 

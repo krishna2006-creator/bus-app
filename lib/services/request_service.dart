@@ -112,7 +112,7 @@ class RequestService extends ChangeNotifier {
 
     // Notify Admin about the new request
     for (final user in allUsers) {
-      if (user.role == UserRole.admin) {
+      if (user.role == UserRole.admin && user.id != request.userId) {
         await _notificationService.addNotification(AppNotification(
           id: 'request_${request.id}_${user.id}',
           userId: user.id,
