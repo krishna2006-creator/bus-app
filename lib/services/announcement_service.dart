@@ -77,20 +77,19 @@ class AnnouncementService extends ChangeNotifier {
       targetRole,
     );
 
-    if (created != null) {
-      try {
-        final List<dynamic> data = await ApiService.get('/announcements/');
-        _announcements = data
-            .map((e) => Announcement.fromJson(e as Map<String, dynamic>))
-            .toList();
-        await _saveAnnouncements();
-      } catch (e) {
-        debugPrint('Error refreshing announcements: $e');
-        _announcements.insert(0, Announcement.fromJson(created));
-        await _saveAnnouncements();
-      }
-    } else {
-      _announcements.insert(0, announcement);
+    if (created == null) {
+      throw StateError('Could not send announcement. Please try again.');
+    }
+
+    try {
+      final List<dynamic> data = await ApiService.get('/announcements/');
+      _announcements = data
+          .map((e) => Announcement.fromJson(e as Map<String, dynamic>))
+          .toList();
+      await _saveAnnouncements();
+    } catch (e) {
+      debugPrint('Error refreshing announcements: $e');
+      _announcements.insert(0, Announcement.fromJson(created));
       await _saveAnnouncements();
     }
 

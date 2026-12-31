@@ -5,89 +5,162 @@ import 'package:latlong2/latlong.dart' as latlong;
 import 'dart:math' as math;
 import 'package:agni_college_bus_tracker/config/app_config.dart';
 
-/// Distance Calculator using Google Maps Directions API for accurate road distance
-/// Calculates actual driving distance, not just straight-line distance
+class RoadRoute {
+  final double distanceKm;
+  final int durationMinutes;
+  final List<latlong.LatLng> points;
+
+  const RoadRoute({
+    required this.distanceKm,
+    required this.durationMinutes,
+    required this.points,
+  });
+}
+
+/// Driving routes from the configured OSRM-compatible service.
 class DistanceCalculator {
-  static const String directionsBaseUrl =
-      'https://maps.googleapis.com/maps/api/directions/json';
+  static const Duration _cacheLifetime = Duration(seconds: 25);
+  static const Duration _requestTimeout = Duration(seconds: 12);
+  static final Map<String, _CachedRoute> _routeCache = {};
+  static final Map<String, Future<RoadRoute?>> _pendingRoutes = {};
 
-  /// Cache to avoid repeated API calls for same route
-  static final Map<String, double> _distanceCache = {};
-  static final Map<String, int> _durationCache = {};
-  static final Map<String, List<latlong.LatLng>> _polylineCache = {};
+  /// Returns null if the routing service cannot provide a valid drivable route.
+  static Future<RoadRoute?> getRoadRoute(
+    double startLat,
+    double startLng,
+    double endLat,
+    double endLng,
+  ) async {
+    if (!_isValidCoordinate(startLat, startLng) ||
+        !_isValidCoordinate(endLat, endLng)) {
+      return null;
+    }
 
-  /// Calculate distance between two points using Google Maps Directions API
-  /// Returns distance in kilometers
+    final key = _routeKey(startLat, startLng, endLat, endLng);
+    final cached = _routeCache[key];
+    if (cached != null &&
+        DateTime.now().difference(cached.createdAt) <= _cacheLifetime) {
+      return cached.route;
+    }
+    final pending = _pendingRoutes[key];
+    if (pending != null) return pending;
+
+    final request = _fetchRoadRoute(startLat, startLng, endLat, endLng);
+    _pendingRoutes[key] = request;
+    try {
+      final route = await request;
+      if (route != null) {
+        if (_routeCache.length >= 256) _routeCache.clear();
+        _routeCache[key] = _CachedRoute(route, DateTime.now());
+      }
+      return route;
+    } finally {
+      _pendingRoutes.remove(key);
+    }
+  }
+
+  static Future<RoadRoute?> _fetchRoadRoute(
+    double startLat,
+    double startLng,
+    double endLat,
+    double endLng,
+  ) async {
+    final coordinates = '$startLng,$startLat;$endLng,$endLat';
+    final uri = Uri.parse(
+      '${AppConfig.routingBaseUrl}/route/v1/driving/$coordinates',
+    ).replace(queryParameters: {
+      'overview': 'full',
+      'geometries': 'geojson',
+      'steps': 'false',
+    });
+
+    try {
+      final response = await http.get(uri).timeout(_requestTimeout);
+      if (response.statusCode != 200) {
+        debugPrint('OSRM route request failed: ${response.statusCode}');
+        return null;
+      }
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map<String, dynamic>) return null;
+      return parseOsrmRouteResponse(decoded);
+    } catch (error) {
+      debugPrint('OSRM route request failed: $error');
+      return null;
+    }
+  }
+
+  @visibleForTesting
+  static RoadRoute? parseOsrmRouteResponse(Map<String, dynamic> data) {
+    if (data['code'] != 'Ok' || data['routes'] is! List) return null;
+    final routes = data['routes'] as List;
+    if (routes.isEmpty || routes.first is! Map<String, dynamic>) return null;
+
+    final route = routes.first as Map<String, dynamic>;
+    final distanceMeters = route['distance'];
+    final durationSeconds = route['duration'];
+    final geometry = route['geometry'];
+    final coordinates =
+        geometry is Map<String, dynamic> ? geometry['coordinates'] : null;
+    if (distanceMeters is! num ||
+        !distanceMeters.isFinite ||
+        distanceMeters < 0 ||
+        durationSeconds is! num ||
+        !durationSeconds.isFinite ||
+        durationSeconds < 0 ||
+        coordinates is! List) {
+      return null;
+    }
+
+    final points = <latlong.LatLng>[];
+    for (final coordinate in coordinates) {
+      if (coordinate is! List ||
+          coordinate.length < 2 ||
+          coordinate[0] is! num ||
+          coordinate[1] is! num) {
+        return null;
+      }
+      final longitude = (coordinate[0] as num).toDouble();
+      final latitude = (coordinate[1] as num).toDouble();
+      if (!_isValidCoordinate(latitude, longitude)) return null;
+      points.add(latlong.LatLng(latitude, longitude));
+    }
+    if (points.length < 2) return null;
+
+    return RoadRoute(
+      distanceKm: distanceMeters.toDouble() / 1000,
+      durationMinutes: (durationSeconds / 60).ceil(),
+      points: List.unmodifiable(points),
+    );
+  }
+
+  static bool _isValidCoordinate(double latitude, double longitude) =>
+      latitude.isFinite &&
+      longitude.isFinite &&
+      latitude >= -90 &&
+      latitude <= 90 &&
+      longitude >= -180 &&
+      longitude <= 180;
+
+  static String _routeKey(
+    double startLat,
+    double startLng,
+    double endLat,
+    double endLng,
+  ) =>
+      '${startLat.toStringAsFixed(4)},${startLng.toStringAsFixed(4)}:'
+      '${endLat.toStringAsFixed(6)},${endLng.toStringAsFixed(6)}';
+
+  /// Returns road distance when available; retains the legacy Haversine
+  /// fallback for callers that only need a rough distance estimate.
   static Future<double> getDistance(
     double startLat,
     double startLng,
     double endLat,
     double endLng,
   ) async {
-    try {
-      final cacheKey =
-          '${startLat.toStringAsFixed(4)}_${startLng.toStringAsFixed(4)}_${endLat.toStringAsFixed(4)}_${endLng.toStringAsFixed(4)}';
-
-      // Check cache first
-      if (_distanceCache.containsKey(cacheKey)) {
-        debugPrint('Distance from cache: ${_distanceCache[cacheKey]} km');
-        return _distanceCache[cacheKey]!;
-      }
-
-      final url =
-          '$directionsBaseUrl?origin=$startLat,$startLng&destination=$endLat,$endLng&key=${AppConfig.googleMapsApiKey}&mode=driving';
-
-      final response =
-          await http.get(Uri.parse(url)).timeout(const Duration(seconds: 10));
-
-      if (response.statusCode == 200) {
-        final json = jsonDecode(response.body);
-
-        if (json['status'] == 'OK' && json['routes'].isNotEmpty) {
-          final route = json['routes'][0];
-          final legs = route['legs'] as List<dynamic>;
-
-          double totalDistance = 0;
-          int totalDuration = 0;
-          final polylinePoints = <latlong.LatLng>[];
-
-          for (var leg in legs) {
-            totalDistance +=
-                (leg['distance']['value'] as int) / 1000; // meters to km
-            totalDuration +=
-                (leg['duration']['value'] as int) ~/ 60; // seconds to minutes
-          }
-
-          // Decode polyline for visualization
-          if (route['overview_polyline'] != null) {
-            final polylineString =
-                route['overview_polyline']['points'] as String;
-            polylinePoints.addAll(_decodePolyline(polylineString));
-          }
-
-          _distanceCache[cacheKey] = totalDistance;
-          _durationCache[cacheKey] = totalDuration;
-          _polylineCache[cacheKey] = polylinePoints;
-
-          debugPrint(
-              'Distance from API: $totalDistance km, Duration: $totalDuration min');
-          return totalDistance;
-        } else if (json['status'] == 'ZERO_RESULTS') {
-          // Fallback to straight-line distance if no route found
-          debugPrint('No route found, using straight-line distance');
-          return _haversineDistance(startLat, startLng, endLat, endLng);
-        }
-      }
-
-      // Fallback to straight-line distance on API error
-      debugPrint(
-          'API error: ${response.statusCode}, using straight-line distance');
-      return _haversineDistance(startLat, startLng, endLat, endLng);
-    } catch (e) {
-      debugPrint('Error calculating distance: $e');
-      // Fallback to straight-line distance
-      return _haversineDistance(startLat, startLng, endLat, endLng);
-    }
+    final route = await getRoadRoute(startLat, startLng, endLat, endLng);
+    return route?.distanceKm ??
+        _haversineDistance(startLat, startLng, endLat, endLng);
   }
 
   /// Get estimated travel duration in minutes
@@ -97,22 +170,8 @@ class DistanceCalculator {
     double endLat,
     double endLng,
   ) async {
-    try {
-      final cacheKey =
-          '${startLat.toStringAsFixed(4)}_${startLng.toStringAsFixed(4)}_${endLat.toStringAsFixed(4)}_${endLng.toStringAsFixed(4)}';
-
-      if (_durationCache.containsKey(cacheKey)) {
-        return _durationCache[cacheKey]!;
-      }
-
-      // If we haven't cached it yet, call getDistance which caches duration too
-      await getDistance(startLat, startLng, endLat, endLng);
-
-      return _durationCache[cacheKey] ?? 0;
-    } catch (e) {
-      debugPrint('Error calculating duration: $e');
-      return 0;
-    }
+    final route = await getRoadRoute(startLat, startLng, endLat, endLng);
+    return route?.durationMinutes ?? 0;
   }
 
   /// Get route polyline for visualization
@@ -122,22 +181,8 @@ class DistanceCalculator {
     double endLat,
     double endLng,
   ) async {
-    try {
-      final cacheKey =
-          '${startLat.toStringAsFixed(4)}_${startLng.toStringAsFixed(4)}_${endLat.toStringAsFixed(4)}_${endLng.toStringAsFixed(4)}';
-
-      if (_polylineCache.containsKey(cacheKey)) {
-        return _polylineCache[cacheKey]!;
-      }
-
-      // Fetch if not cached
-      await getDistance(startLat, startLng, endLat, endLng);
-
-      return _polylineCache[cacheKey] ?? [];
-    } catch (e) {
-      debugPrint('Error getting route polyline: $e');
-      return [];
-    }
+    final route = await getRoadRoute(startLat, startLng, endLat, endLng);
+    return route?.points ?? const [];
   }
 
   /// Calculate route through multiple waypoints (for boarding points)
@@ -149,73 +194,56 @@ class DistanceCalculator {
     double endLng,
   ) async {
     try {
-      String waypointsStr = '';
-      for (var wp in waypoints) {
-        waypointsStr += '${wp['lat']},${wp['lng']}|';
+      final points = [
+        {'lat': startLat, 'lng': startLng},
+        ...waypoints,
+        {'lat': endLat, 'lng': endLng},
+      ];
+      if (points.any((point) =>
+          point['lat'] == null ||
+          point['lng'] == null ||
+          !_isValidCoordinate(point['lat']!, point['lng']!))) {
+        throw ArgumentError('Invalid route waypoint');
       }
-
-      // Remove trailing |
-      if (waypointsStr.isNotEmpty) {
-        waypointsStr = waypointsStr.substring(0, waypointsStr.length - 1);
+      final coordinates =
+          points.map((point) => '${point['lng']},${point['lat']}').join(';');
+      final uri = Uri.parse(
+        '${AppConfig.routingBaseUrl}/route/v1/driving/$coordinates',
+      ).replace(queryParameters: {
+        'overview': 'false',
+        'geometries': 'geojson',
+        'steps': 'false',
+      });
+      final response = await http.get(uri).timeout(_requestTimeout);
+      if (response.statusCode != 200) {
+        throw http.ClientException(
+            'OSRM multi-point route failed: ${response.statusCode}', uri);
       }
-
-      final url =
-          '$directionsBaseUrl?origin=$startLat,$startLng&destination=$endLat,$endLng&waypoints=$waypointsStr&key=${AppConfig.googleMapsApiKey}&mode=driving';
-
-      final response =
-          await http.get(Uri.parse(url)).timeout(const Duration(seconds: 10));
-
-      if (response.statusCode == 200) {
-        final json = jsonDecode(response.body);
-
-        if (json['status'] == 'OK' && json['routes'].isNotEmpty) {
-          final route = json['routes'][0];
-          final legs = route['legs'] as List<dynamic>;
-
-          double totalDistance = 0;
-          int totalDuration = 0;
-
-          for (var leg in legs) {
-            totalDistance += (leg['distance']['value'] as int) / 1000;
-            totalDuration += (leg['duration']['value'] as int) ~/ 60;
-          }
-
-          return {
-            'distance_km': totalDistance,
-            'duration_minutes': totalDuration,
-            'waypoint_distances': _getWaypointDistances(legs),
-            'waypoint_durations': _getWaypointDurations(legs),
-          };
-        }
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map<String, dynamic> ||
+          decoded['code'] != 'Ok' ||
+          decoded['routes'] is! List ||
+          (decoded['routes'] as List).isEmpty) {
+        throw const FormatException('OSRM returned no multi-point route');
       }
-
+      final route = (decoded['routes'] as List).first as Map<String, dynamic>;
+      final legs = route['legs'] as List<dynamic>? ?? const [];
+      final distances = legs
+          .map((leg) => ((leg['distance'] as num).toDouble() / 1000))
+          .toList();
+      final durations = legs
+          .map((leg) => ((leg['duration'] as num).toDouble() / 60).ceil())
+          .toList();
       return {
-        'distance_km': 0.0,
-        'duration_minutes': 0,
-        'waypoint_distances': [],
-        'waypoint_durations': [],
+        'distance_km': (route['distance'] as num).toDouble() / 1000,
+        'duration_minutes': ((route['duration'] as num).toDouble() / 60).ceil(),
+        'waypoint_distances': distances,
+        'waypoint_durations': durations,
       };
-    } catch (e) {
-      debugPrint('Error calculating multi-point distance: $e');
-      return {
-        'distance_km': 0.0,
-        'duration_minutes': 0,
-        'waypoint_distances': [],
-        'waypoint_durations': [],
-      };
+    } catch (error) {
+      debugPrint('Error calculating multi-point road route: $error');
+      rethrow;
     }
-  }
-
-  /// Get individual distances to each waypoint
-  static List<double> _getWaypointDistances(List<dynamic> legs) {
-    return legs
-        .map((leg) => ((leg['distance']['value'] as int) / 1000).toDouble())
-        .toList();
-  }
-
-  /// Get individual durations to each waypoint
-  static List<int> _getWaypointDurations(List<dynamic> legs) {
-    return legs.map((leg) => (leg['duration']['value'] as int) ~/ 60).toList();
   }
 
   /// Simple Haversine distance calculation (fallback, in km)
@@ -242,54 +270,18 @@ class DistanceCalculator {
 
   static double _toRad(double value) => value * math.pi / 180;
 
-  /// Decode Google Maps polyline (compressed format)
-  static List<latlong.LatLng> _decodePolyline(String encoded) {
-    List<latlong.LatLng> poly = [];
-    int index = 0, lat = 0, lng = 0;
-
-    while (index < encoded.length) {
-      int b, shift = 0, result = 0;
-      do {
-        b = encoded.codeUnitAt(index++) - 63;
-        result |= (b & 0x1f) << shift;
-        shift += 5;
-      } while (b >= 0x20);
-      int dlat = (result & 1) != 0 ? ~(result >> 1) : (result >> 1);
-      lat += dlat;
-
-      shift = 0;
-      result = 0;
-      do {
-        b = encoded.codeUnitAt(index++) - 63;
-        result |= (b & 0x1f) << shift;
-        shift += 5;
-      } while (b >= 0x20);
-      int dlng = (result & 1) != 0 ? ~(result >> 1) : (result >> 1);
-      lng += dlng;
-
-      poly.add(latlong.LatLng(
-        lat / 1e5,
-        lng / 1e5,
-      ));
-    }
-
-    return poly;
-  }
-
-  /// Clear cache (call periodically to manage memory)
   static void clearCache() {
-    _distanceCache.clear();
-    _durationCache.clear();
-    _polylineCache.clear();
-    debugPrint('Distance calculator cache cleared');
+    _routeCache.clear();
   }
 
-  /// Get cache statistics
   static Map<String, int> getCacheStats() {
-    return {
-      'distance_entries': _distanceCache.length,
-      'duration_entries': _durationCache.length,
-      'polyline_entries': _polylineCache.length,
-    };
+    return {'route_entries': _routeCache.length};
   }
+}
+
+class _CachedRoute {
+  final RoadRoute route;
+  final DateTime createdAt;
+
+  const _CachedRoute(this.route, this.createdAt);
 }

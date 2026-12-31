@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'package:agni_college_bus_tracker/models/prediction_models.dart';
 import 'package:agni_college_bus_tracker/providers/stop_prediction_provider.dart';
 import 'package:agni_college_bus_tracker/services/live_tracking_service.dart';
+import 'package:agni_college_bus_tracker/services/location_service.dart';
 import 'package:agni_college_bus_tracker/config/app_config.dart';
 import 'package:agni_college_bus_tracker/widgets/animated_bus_marker_layer.dart';
 
@@ -47,6 +48,9 @@ class _StopPredictionScreenV2State extends State<StopPredictionScreenV2> {
       final provider = context.read<StopPredictionProvider>();
       _predictionProvider = provider;
       provider.addListener(_fitPredictionRoute);
+      unawaited(
+        context.read<LocationService>().fetchAllLatestLocations(),
+      );
       final liveTracking = context.read<LiveTrackingService>();
       provider.setLiveTrackingService(liveTracking);
       provider.initAsync();
@@ -335,12 +339,86 @@ class _StopPredictionScreenV2State extends State<StopPredictionScreenV2> {
   Widget build(BuildContext context) {
     return Consumer<StopPredictionProvider>(
       builder: (context, provider, _) {
+        final locationService = context.watch<LocationService>();
         final selectedStop = provider.selectedStop;
         final previewStop = provider.previewStop;
         final prediction = provider.prediction;
         final routePoints = provider.routePoints;
         final boardingConfirmation = provider.currentBoardingConfirmation;
         final activeStop = selectedStop ?? previewStop;
+        final studentLocationCandidates = locationService
+            .studentLocations.values
+            .where((location) {
+          final age = DateTime.now().difference(location.timestamp);
+          final matchesSelectedBus = prediction == null ||
+              location.busNumber == prediction.busNumber ||
+              location.busNumber == prediction.busId.toString();
+          return matchesSelectedBus &&
+              !age.isNegative &&
+              age <= const Duration(minutes: 2);
+        }).toList()
+          ..sort(
+              (first, second) => second.timestamp.compareTo(first.timestamp));
+        final studentLocation = studentLocationCandidates.isEmpty
+            ? null
+            : studentLocationCandidates.first;
+        final routeUsesStudentGps = prediction?.locationSource == 'student';
+        final originLatitude = prediction?.originLatitude;
+        final originLongitude = prediction?.originLongitude;
+        final originTimestamp = prediction?.originTimestamp;
+        final predictedStudentLocationAge = originTimestamp == null
+            ? null
+            : DateTime.now().difference(originTimestamp);
+        final predictedStudentPosition = routeUsesStudentGps &&
+                originLatitude != null &&
+                originLongitude != null &&
+                (predictedStudentLocationAge == null ||
+                    (!predictedStudentLocationAge.isNegative &&
+                        predictedStudentLocationAge <=
+                            const Duration(minutes: 2))) &&
+                originLatitude >= -90 &&
+                originLatitude <= 90 &&
+                originLongitude >= -180 &&
+                originLongitude <= 180
+            ? LatLng(originLatitude, originLongitude)
+            : null;
+        final studentLocationPoint = studentLocation != null
+            ? LatLng(studentLocation.latitude, studentLocation.longitude)
+            : predictedStudentPosition;
+        final studentSharedSpeed =
+            studentLocation?.speed ?? prediction?.speedKmh;
+        final serviceBusLocation = prediction == null || routeUsesStudentGps
+            ? null
+            : locationService.driverLocations[prediction.busNumber];
+        final serviceBusLocationAge = serviceBusLocation == null
+            ? null
+            : DateTime.now().difference(serviceBusLocation.timestamp);
+        final providerBusLocation = routeUsesStudentGps ||
+                provider.liveBusLocation?.isSharedByStudent == true
+            ? null
+            : provider.liveBusLocation;
+        final providerBusLocationAge = providerBusLocation == null
+            ? null
+            : DateTime.now().difference(providerBusLocation.timestamp);
+        final busLocation = providerBusLocationAge != null &&
+                !providerBusLocationAge.isNegative &&
+                providerBusLocationAge <= const Duration(seconds: 45)
+            ? providerBusLocation
+            : serviceBusLocationAge != null &&
+                    !serviceBusLocationAge.isNegative &&
+                    serviceBusLocationAge <= const Duration(seconds: 45)
+                ? serviceBusLocation
+                : null;
+        final busGpsStatus = routeUsesStudentGps
+            ? studentLocation == null
+                ? 'Student GPS'
+                : 'Student live'
+            : busLocation == null
+                ? provider.gpsStatus
+                : DateTime.now().difference(busLocation.timestamp) <=
+                        const Duration(seconds: 30)
+                    ? 'Live'
+                    : 'Stale';
 
         return Scaffold(
           body: Stack(
@@ -349,7 +427,7 @@ class _StopPredictionScreenV2State extends State<StopPredictionScreenV2> {
               FlutterMap(
                 mapController: _mapController,
                 options: MapOptions(
-                  onTap: (tapPos, point) {
+                  onLongPress: (tapPos, point) {
                     context
                         .read<StopPredictionProvider>()
                         .searchByLocation(point);
@@ -383,14 +461,32 @@ class _StopPredictionScreenV2State extends State<StopPredictionScreenV2> {
                   MarkerLayer(
                     markers: _buildMarkers(provider),
                   ),
-                  if (provider.liveBusLocation case final busLocation?)
+                  if (busLocation case final markerLocation?)
                     AnimatedBusMarkerLayer(
                       positions: [
                         BusMarkerPosition(
-                          id: 'prediction:${busLocation.busNumber}',
-                          point: LatLng(
-                              busLocation.latitude, busLocation.longitude),
-                          tooltip: 'Bus ${busLocation.busNumber}',
+                          id: 'prediction:${markerLocation.busNumber}',
+                          point: LatLng(markerLocation.latitude,
+                              markerLocation.longitude),
+                          tooltip: 'Bus ${markerLocation.busNumber}',
+                        ),
+                      ],
+                    ),
+                  if (studentLocationPoint case final point?)
+                    MarkerLayer(
+                      markers: [
+                        Marker(
+                          width: 54,
+                          height: 54,
+                          point: point,
+                          child: const Tooltip(
+                            message: 'Student-shared location',
+                            child: Icon(
+                              Icons.person_pin_circle_rounded,
+                              color: Colors.deepPurple,
+                              size: 42,
+                            ),
+                          ),
                         ),
                       ],
                     ),
@@ -440,7 +536,7 @@ class _StopPredictionScreenV2State extends State<StopPredictionScreenV2> {
                       controller: _searchController,
                       focusNode: _searchFocus,
                       decoration: InputDecoration(
-                        hintText: 'Search boarding stop...',
+                        hintText: 'Search stop or long-press map...',
                         border: InputBorder.none,
                         prefixIcon: const Icon(Icons.search),
                         suffixIcon: provider.isLoading
@@ -604,9 +700,9 @@ class _StopPredictionScreenV2State extends State<StopPredictionScreenV2> {
                                         fontWeight: FontWeight.bold,
                                       ),
                                     ),
-                                    if (prediction != null)
+                                    if (provider.hasRoadDistance)
                                       Text(
-                                        '${prediction.distanceKm.toStringAsFixed(1)} km away',
+                                        '${provider.busDistanceKm.toStringAsFixed(1)} km by road',
                                         style: TextStyle(
                                           fontSize: 14,
                                           color: Colors.grey[600],
@@ -641,34 +737,89 @@ class _StopPredictionScreenV2State extends State<StopPredictionScreenV2> {
                                   children: [
                                     _buildLiveInfo(
                                       'Status',
-                                      provider.busStatus,
-                                      color: provider.isBusLive
+                                      routeUsesStudentGps
+                                          ? provider.hasRoadDistance
+                                              ? 'Student GPS route'
+                                              : 'Student GPS; route unavailable'
+                                          : busLocation == null
+                                              ? provider.busStatus
+                                              : provider.isBusLive
+                                                  ? provider.busStatus
+                                                  : 'Live bus location',
+                                      color: busLocation != null ||
+                                              (routeUsesStudentGps &&
+                                                  provider.hasRoadDistance)
                                           ? Colors.green
                                           : Colors.grey,
                                     ),
                                     _buildLiveInfo(
                                       'Distance',
-                                      provider.prediction == null
+                                      !provider.hasRoadDistance
                                           ? '--'
                                           : '${provider.busDistanceKm.toStringAsFixed(1)} km',
                                     ),
                                     _buildLiveInfo(
-                                      'Speed',
-                                      provider.liveBusLocation == null
-                                          ? '--'
-                                          : '${provider.busSpeedKmh.toStringAsFixed(0)} km/h',
+                                      'GPS',
+                                      busGpsStatus,
+                                      color: busGpsStatus == 'Live' ||
+                                              busGpsStatus == 'Student live'
+                                          ? Colors.green
+                                          : Colors.grey,
                                     ),
                                     _buildLiveInfo(
-                                      'ETA',
-                                      provider.prediction == null
+                                      routeUsesStudentGps
+                                          ? 'Shared speed'
+                                          : 'Speed',
+                                      routeUsesStudentGps
+                                          ? studentSharedSpeed == null
+                                              ? '--'
+                                              : '${studentSharedSpeed.toStringAsFixed(0)} km/h'
+                                          : busLocation == null
+                                              ? '--'
+                                              : '${busLocation.speed.toStringAsFixed(0)} km/h',
+                                    ),
+                                    _buildLiveInfo(
+                                      routeUsesStudentGps ? 'ETA*' : 'ETA',
+                                      !provider.hasEtaEstimate
                                           ? '--'
                                           : provider.busEtaMinutes <= 0
-                                              ? 'Arriving'
+                                              ? provider.hasRoadDistance &&
+                                                      provider.busDistanceKm <=
+                                                          0.05
+                                                  ? 'Arriving'
+                                                  : 'Unavailable'
                                               : '${provider.busEtaMinutes} min',
                                     ),
                                   ],
                                 ),
-                                if (!provider.isBusLive) ...[
+                                if (studentLocation != null)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 8),
+                                    child: Row(
+                                      children: [
+                                        const Icon(
+                                          Icons.person_pin_circle_rounded,
+                                          color: Colors.deepPurple,
+                                          size: 18,
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Expanded(
+                                          child: Text(
+                                            routeUsesStudentGps
+                                                ? provider.hasRoadDistance
+                                                    ? 'Road route uses a shared student GPS because driver GPS is unavailable.'
+                                                    : 'Student GPS is available, but OSRM could not calculate the road route.'
+                                                : 'Student-shared GPS is displayed separately from the driver route.',
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              color: Colors.grey[700],
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                if (busLocation == null) ...[
                                   const SizedBox(height: 8),
                                   Text(
                                     provider.predictionNotice ??

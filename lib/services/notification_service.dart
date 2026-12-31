@@ -149,6 +149,7 @@ class NotificationService extends ChangeNotifier {
           entityId: entityId,
           payload: Map<String, dynamic>.from(data),
         ),
+        showLocalNotification: false,
       );
     }
 
@@ -397,7 +398,11 @@ class NotificationService extends ChangeNotifier {
               soundEnabled: true,
             );
 
-            await addNotification(n);
+            await addNotification(
+              n,
+              showLocalNotification: WidgetsBinding.instance.lifecycleState ==
+                  AppLifecycleState.resumed,
+            );
           }
         } catch (e) {
           debugPrint("Notification WS Error: $e");
@@ -467,7 +472,10 @@ class NotificationService extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> addNotification(AppNotification n) async {
+  Future<void> addNotification(
+    AppNotification n, {
+    bool showLocalNotification = true,
+  }) async {
     if (_currentUserId == null || n.userId != _currentUserId) {
       debugPrint('Ignoring notification addressed to another user');
       return;
@@ -505,7 +513,7 @@ class NotificationService extends ChangeNotifier {
     await _updateAppBadge();
     notifyListeners();
 
-    if (!kIsWeb) {
+    if (!kIsWeb && showLocalNotification) {
       try {
         final notifId =
             int.tryParse(n.id.toString()) ?? (n.id.hashCode & 0x7fffffff);

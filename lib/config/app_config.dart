@@ -35,6 +35,13 @@ class AppConfig {
   static String get baseUrl => '$apiScheme://$domain/api';
   static String get wsUrl => '$wsScheme://$domain';
 
+  // Set ROUTING_BASE_URL to a managed OSRM-compatible service in production.
+  static String get routingBaseUrl {
+    const override = String.fromEnvironment('ROUTING_BASE_URL');
+    return (override.isEmpty ? 'https://router.project-osrm.org' : override)
+        .replaceFirst(RegExp(r'/$'), '');
+  }
+
   // API Keys
   static const String googleMapsApiKey = String.fromEnvironment('MAPS_API_KEY',
       defaultValue: 'AIzaSyAaxPNw_ihcEM97viIeqlpiD6XTMgU-6IE');
@@ -57,6 +64,10 @@ class AppConfig {
   static const Duration locationCleanupInterval = Duration(minutes: 1);
   static const int driverLocationTimeoutMinutes = 10;
   static const int studentLocationTimeoutMinutes = 5;
+  static const int routingRefreshSeconds =
+      int.fromEnvironment('ROUTING_REFRESH_SECONDS', defaultValue: 25);
+  static Duration get routingRefreshInterval =>
+      Duration(seconds: routingRefreshSeconds);
 
   // WebSocket Configuration
   static const Duration webSocketTimeout = Duration(seconds: 10);

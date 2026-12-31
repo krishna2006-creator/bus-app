@@ -29,6 +29,7 @@ class _AnnouncementsPageState extends State<AnnouncementsPage> {
     final auth = context.read<AuthService>();
     final nav = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
+    var isPosting = false;
 
     await showModalBottomSheet(
       context: context,
@@ -122,28 +123,61 @@ class _AnnouncementsPageState extends State<AnnouncementsPage> {
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton.icon(
-                    onPressed: () async {
-                      if (controllerTitle.text.trim().isEmpty ||
-                          controllerMessage.text.trim().isEmpty) {
-                        messenger.showSnackBar(const SnackBar(
-                            content: Text('Enter title and message')));
-                        return;
-                      }
-                      final ann = Announcement(
-                        id: DateTime.now().millisecondsSinceEpoch.toString(),
-                        title: controllerTitle.text.trim(),
-                        message: controllerMessage.text.trim(),
-                        target: target,
-                        busNumber: controllerBus.text.trim().isEmpty
-                            ? null
-                            : controllerBus.text.trim(),
-                      );
-                      await service.addAnnouncement(ann, auth.users);
-                      nav.pop();
-                    },
-                    icon: const Icon(Icons.send, color: AppColors.white),
-                    label: const Text('Post Announcement',
-                        style: TextStyle(color: AppColors.white)),
+                    onPressed: isPosting
+                        ? null
+                        : () async {
+                            if (isPosting) return;
+                            if (controllerTitle.text.trim().isEmpty ||
+                                controllerMessage.text.trim().isEmpty) {
+                              messenger.showSnackBar(const SnackBar(
+                                  content: Text('Enter title and message')));
+                              return;
+                            }
+                            setStateSB(() => isPosting = true);
+                            final ann = Announcement(
+                              id: DateTime.now()
+                                  .millisecondsSinceEpoch
+                                  .toString(),
+                              title: controllerTitle.text.trim(),
+                              message: controllerMessage.text.trim(),
+                              target: target,
+                              busNumber: controllerBus.text.trim().isEmpty
+                                  ? null
+                                  : controllerBus.text.trim(),
+                            );
+                            try {
+                              await service.addAnnouncement(ann, auth.users);
+                              nav.pop();
+                            } catch (e) {
+                              messenger.showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    e
+                                        .toString()
+                                        .replaceFirst('Bad state: ', ''),
+                                  ),
+                                ),
+                              );
+                            } finally {
+                              if (context.mounted) {
+                                setStateSB(() => isPosting = false);
+                              }
+                            }
+                          },
+                    icon: isPosting
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: AppColors.white,
+                            ),
+                          )
+                        : const Icon(Icons.send, color: AppColors.white),
+                    label: Text(
+                      isPosting ? 'Sending...' : 'Post Announcement',
+                      style: const TextStyle(color: AppColors.white),
+                    ),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.info,
                       shape: RoundedRectangleBorder(
